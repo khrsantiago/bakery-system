@@ -70,6 +70,7 @@ IMGUI_OBJECTS  := $(IMGUI_SOURCES:$(IMGUI_DIR)/%.cpp=$(BUILDDIR)/imgui_%.o)
 MAIN_OBJECT    := $(BUILDDIR)/main.o
 GUI_OBJECT     := $(BUILDDIR)/gui.o
 TEST_OBJECT    := $(BUILDDIR)/test.o
+DESIGNAR_NOW_OBJ := $(BUILDDIR)/designar_now.o
 
 all: $(TARGET)
 
@@ -91,23 +92,29 @@ $(BUILDDIR)/%.o: $(SRCDIR)/%.cpp $(INCLUDES)
 	@echo "Compilando: $<"
 	$(CXX) $(FLAGS) $(INCLUDEPATH) -c $< -o $@
 
+# Compilación selectiva de now.cpp de DeSiGNAR
+$(DESIGNAR_NOW_OBJ): DESIGNAR/src/now.cpp
+	@$(MKDIR_BUILD)
+	@echo "Compilando DeSiGNAR (now.cpp): $<"
+	$(CXX) $(FLAGS) $(INCLUDEPATH) -c $< -o $@
+
 # Enlace del ejecutable CLI (Interfaz de consola - no requiere SDL2)
-$(TARGET): $(MAIN_OBJECT) $(COMMON_OBJECTS)
+$(TARGET): $(MAIN_OBJECT) $(COMMON_OBJECTS) $(DESIGNAR_NOW_OBJ)
 	@$(MKDIR_BIN)
 	@echo "Enlazando ejecutable CLI: $@"
-	$(CXX) $(FLAGS) $(MAIN_OBJECT) $(COMMON_OBJECTS) -o $@
+	$(CXX) $(FLAGS) $(MAIN_OBJECT) $(COMMON_OBJECTS) $(DESIGNAR_NOW_OBJ) -o $@
 
 # Enlace del ejecutable GUI (Interfaz gráfica de escritorio - Dear ImGui + SDL2)
-$(GUI_TARGET): $(GUI_OBJECT) $(COMMON_OBJECTS) $(IMGUI_OBJECTS)
+$(GUI_TARGET): $(GUI_OBJECT) $(COMMON_OBJECTS) $(IMGUI_OBJECTS) $(DESIGNAR_NOW_OBJ)
 	@$(MKDIR_BIN)
 	@echo "Enlazando ejecutable GUI: $@"
-	$(CXX) $(FLAGS) $(GUI_OBJECT) $(COMMON_OBJECTS) $(IMGUI_OBJECTS) $(GUI_LIBS) -o $@
+	$(CXX) $(FLAGS) $(GUI_OBJECT) $(COMMON_OBJECTS) $(IMGUI_OBJECTS) $(DESIGNAR_NOW_OBJ) $(GUI_LIBS) -o $@
 
 # Enlace del ejecutable de pruebas automatizadas (Consola)
-$(TEST_TARGET): $(TEST_OBJECT) $(COMMON_OBJECTS)
+$(TEST_TARGET): $(TEST_OBJECT) $(COMMON_OBJECTS) $(DESIGNAR_NOW_OBJ)
 	@$(MKDIR_BIN)
 	@echo "Enlazando ejecutable de pruebas: $@"
-	$(CXX) $(FLAGS) $(TEST_OBJECT) $(COMMON_OBJECTS) -o $@
+	$(CXX) $(FLAGS) $(TEST_OBJECT) $(COMMON_OBJECTS) $(DESIGNAR_NOW_OBJ) -o $@
 
 # Ejecutar el sistema en modo CLI
 run: $(TARGET)
