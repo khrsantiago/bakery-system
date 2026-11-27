@@ -1,4 +1,4 @@
-# Bakery System — Sistema de Gestión de Producción y Recetas Panaderas
+# Bakery System — Sistema de Gestión de Producción, Inventario y Recetas Panaderas
 
 Proyecto académico de **Programación III** — **Universidad de Los Andes (ULA)**.
 
@@ -11,36 +11,42 @@ Proyecto académico de **Programación III** — **Universidad de Los Andes (ULA
 
 ## Descripción General
 
-**Bakery System** es un sistema en **C++17** diseñado para gestionar las operaciones de una panadería artesanal e industrial, integrando estructuras de datos clásicas de la biblioteca **DeSiGNAR** (ULA) con dos interfaces de usuario: una **interfaz de consola (CLI)** y una **interfaz gráfica de escritorio multiplataforma (GUI)** construida con **Dear ImGui**.
+**Bakery System** es un sistema en **C++17** diseñado para gestionar las operaciones integrales de una panadería artesanal e industrial utilizando estructuras de datos y algoritmos de la biblioteca **DeSiGNAR** (ULA) en modo *header-only*.
 
-### Funcionalidades Principales
-- **Punto de Venta (POS) y Catálogo en $O(1)$:** Búsqueda, registro y eliminación instantánea de productos y recetas mediante su código `SKU` usando una Tabla Hash.
-- **Explosión Recursiva de Recetas (Árbol N-Ario):** Desglose jerárquico de productos con sub-recetas anidadas (masa base, prefermentos, masa madre, rellenos, coberturas) ajustado automáticamente por factor de lote y porcentaje de merma.
-- **Trazabilidad de Lotes de Producción:** Registro cronológico enlazado de cada etapa del proceso panadero (amasado, fermentación, horneado, enfriamiento).
-- **Control de Insumos Perecederos (FEFO):** Cola de prioridad (*Min-Heap*) para despachar siempre primero la materia prima con fecha de vencimiento más próxima (*First Expired, First Out*).
+A partir de la **Semana 4 (Fase 4)**, el sistema adopta un **enfoque exclusivo en la Interfaz Gráfica de Escritorio (GUI)** construida con **Dear ImGui** (6 pestañas integradas sobre **SDL2/Win32 + OpenGL3**), dejando la antigua interfaz de consola (**CLI**, `make run`) formalmente **descontinuada (legado)** para los nuevos módulos de planificación y benchmarking.
+
+### Funcionalidades Principales (6 Pestañas en GUI)
+1. **Punto de Venta (POS) en $O(1)$:** Catálogo paginado, búsqueda instantánea por código `SKU` mediante Tabla Hash, validación de stock y descuento automático sincronizado con el Kardex AVL.
+2. **Catálogo y Constructor de Recetas:** Alta con validación temprana de `SKU` duplicado, baja en $O(1)$ y editor visual de recetas jerárquicas (subproductos + ingredientes).
+3. **Cocina y Explosión Recursiva de Recetas (DFS):** Desglose multinivel (`MTreeNode`) ajustado por factor de rendimiento/merma, registro de egresos en Kardex AVL y creación automática de lotes con persistencia JSON.
+4. **Trazabilidad de Lotes (`SLList`) y Perecederos (`Min-Heap` FEFO):** Bitácora cronológica por lote y despacho prioritario de insumos próximos a vencer (*First Expired, First Out*).
+5. **Kardex de Inventario (`AVLTree`):** Registro histórico auto-balanceado con consultas por rango de fechas en recorrido *in-order* acotado $O(\log n + k)$ y verificación de balanceo AVL.
+6. **Planificación Diaria y Benchmark Comparativo (`DynArray` + Ordenamiento):** Reordenamiento interactivo de órdenes de cocina por *Hora de Entrega*, *Tiempo de Proceso* o *Prioridad*, y motor de benchmarking empírico en microsegundos ($\mu\text{s}$) comparando `InsertionSort`, `MergeSort` y `QuickSort`.
 
 ---
 
-## Estructuras de Datos Implementadas (`DeSiGNAR`)
+## Estructuras de Datos y Algoritmos Implementados (`DeSiGNAR`)
 
-| Módulo | Archivo(s) | Estructura `DeSiGNAR` | Complejidad | Propósito |
+| Módulo | Archivo(s) | Estructura / Algoritmo `DeSiGNAR` | Complejidad | Propósito |
 | :--- | :--- | :--- | :--- | :--- |
-| **POS y Catálogo SKU** | `SistemaPanaderia.hpp` / `.cpp` | `Designar::HashMap` (`SeparateChainingHashTable`) + hash `hashSKU` (FNV-1a 64 bits) | $O(1)$ promedio | Indexación y búsqueda rápida de `ProductoPanaderia*` y `Receta*` por `codigoSKU`. |
+| **POS, Catálogo y Nombres SKU** | `SistemaPanaderia.hpp` / `.cpp` | `Designar::HashMap` (`SeparateChainingHashTable`) + `hashSKU` (FNV-1a 64 bits) | $O(1)$ promedio | Indexación y búsqueda instantánea de productos, recetas y nombres descriptivos por `SKU`. |
 | **Árbol de Recetas y DFS** | `receta.hpp` / `.cpp` | `Designar::MTreeNode<ElementoReceta>` | $O(n)$ por receta | Modelado multinivel de ingredientes/sub-recetas y explosión recursiva (`calcularMateriasPrimas`). |
 | **Trazabilidad de Lotes** | `LoteProduccion.hpp` / `.cpp` | `Designar::SLList<EventoTrazabilidad>` | $O(1)$ inserción | Bitácora cronológica de eventos de producción por lote. |
-| **Insumos Perecederos (FEFO)** | `GestionPerecederos.hpp` | `Designar::DynHeap` (Min-Heap) | $O(1)$ consulta / $O(\log n)$ extracción | Priorización automática de insumos próximos a vencer. |
+| **Insumos Perecederos (FEFO)** | `GestionPerecederos.hpp` / `.cpp` | `Designar::DynHeap` (Min-Heap) | $O(1)$ consulta / $O(\log n)$ extracción | Priorización automática de insumos próximos a vencer. |
+| **Kardex Histórico** | `KardexInventario.hpp` / `.cpp` | `Designar::AVLTree<MovimientoKardex>` | $O(\log n)$ inserción / $O(\log n + k)$ rango | Registro balanceado de entradas, egresos, ventas POS y ajustes con consulta por fechas. |
+| **Planificación y Benchmark** | `TareaProduccion.hpp`, `CriteriosOrdenamiento.hpp`, `OrdenamientoProduccion.hpp`, `BenchmarkOrdenamiento.hpp` / `.cpp` | `Designar::DynArray<TareaProduccion>`, `insertion_sort`, `merge_sort`, `quicksort`, `clock_t` | $O(n)$–$O(n^2)$ / $O(n \log n)$ | Planificación diaria de cocina por criterios dinámicos y comparación empírica en $\mu\text{s}$. |
 
 ---
 
 ## Modos de Ejecución (`Makefile`)
 
-El proyecto dispone de tres ejecutables independientes compilables desde el mismo `Makefile`:
+El objetivo principal por defecto (`make` o `make gui`) compila y ejecuta la interfaz gráfica de escritorio:
 
 | Comando | Ejecutable generado | Descripción | ¿Requiere librerías gráficas? |
 | :--- | :--- | :--- | :--- |
-| `make run` | `bin/bakery_system` | **Interfaz de Consola (CLI):** Menú interactivo de terminal para POS, pedidos de producción y gestión de catálogo. | **No** (solo `g++` y `make`) |
-| `make gui` | `bin/bakery_gui` | **Interfaz Gráfica de Escritorio (GUI):** Ventana nativa con **Dear ImGui** (4 pestañas: POS $O(1)$, Catálogo Hash, Cocina/Árbol DFS y Trazabilidad + FEFO). | **Linux/WSL/macOS:** SDL2 + OpenGL<br>**Windows nativo:** Ninguna (usa Win32 nativo) |
-| `make test` | `bin/test_system` | **Pruebas Automatizadas:** Suite unitaria que valida todas las estructuras y flujos con aserciones (`assert`). | **No** (solo `g++` y `make`) |
+| `make` / `make gui` | `bin/bakery_gui` | **Objetivo Principal — Interfaz Gráfica (GUI):** Ventana nativa con **Dear ImGui** (6 pestañas: POS, Catálogo/Recetas, Cocina DFS, Lotes/FEFO, Kardex AVL y Planificación/Benchmark). En Windows enlaza estáticamente sin consola (`-mwindows`). | **Linux/WSL/macOS:** SDL2 + OpenGL<br>**Windows nativo:** Ninguna (usa Win32 + OpenGL nativos) |
+| `make test` | `bin/test_system` | **Pruebas Automatizadas:** Suite unitaria e integral de 11 bloques que valida todas las estructuras, persistencia JSON, ordenamientos y benchmarks. | **No** (solo `g++` y `make`) |
+| `make run` | `bin/bakery_system` | **CLI Legado (Descontinuado):** Antigua interfaz de consola mantenida únicamente como referencia histórica (no recibe nuevos módulos desde la Semana 4). | **No** (solo `g++` y `make`) |
 | `make clean` | — | Elimina los archivos compilados en `build/` y `bin/`. | — |
 
 ---
@@ -58,8 +64,8 @@ cd bakery-system
 
 ### 1. Linux (Ubuntu / Debian / Linux Mint / Fedora)
 
-- **Para consola (`make run`) y pruebas (`make test`):** solo necesitas el compilador `g++` (C++17) y `make`.
-- **Para la interfaz gráfica (`make gui`):** necesitas los encabezados de desarrollo de **SDL2** y **OpenGL**.
+- **Para la interfaz gráfica (`make` / `make gui`):** necesitas el compilador `g++` (C++17), `make` y los encabezados de desarrollo de **SDL2** y **OpenGL**.
+- **Para pruebas (`make test`):** solo necesitas `g++` y `make`.
 
 **Ubuntu / Debian / Mint:**
 ```bash
@@ -74,9 +80,8 @@ sudo dnf install -y gcc-c++ make SDL2-devel mesa-libGL-devel
 
 **Ejecución:**
 ```bash
-make run    # Interfaz CLI en terminal
-make gui    # Interfaz gráfica de escritorio (Dear ImGui)
-make test   # Suite de pruebas automatizadas
+make gui    # Compila y abre la interfaz gráfica de escritorio (Dear ImGui)
+make test   # Suite de pruebas automatizadas (11 bloques)
 ```
 
 ---
@@ -86,43 +91,37 @@ make test   # Suite de pruebas automatizadas
 > **Importante para usuarios de WSL:**
 > Aunque WSL se ejecute dentro de Windows, **para el compilador y el `Makefile`, WSL es un entorno Linux completo** (`uname -s` devuelve `Linux`, no `Windows_NT`). Por lo tanto, dentro de la terminal de WSL el proyecto utiliza el flujo de Linux (no el de Windows nativo).
 
-1. **Si solo vas a usar la consola (`make run`) o correr pruebas (`make test`):**
-   Solo necesitas tener compilador C++ y `make` instalados en tu distribución WSL (ej. Ubuntu):
-   ```bash
-   sudo apt update
-   sudo apt install -y build-essential
-   make run
-   make test
-   ```
-   *(No necesitas instalar ninguna librería gráfica para CLI ni tests).*
-
-2. **Si deseas abrir la interfaz gráfica (`make gui`) desde WSL:**
-   Como WSL compila con la configuración de Linux, debes instalar `libsdl2-dev` dentro de WSL una sola vez:
+1. **Para abrir la interfaz gráfica (`make gui`) desde WSL:**
+   Como WSL compila con la configuración de Linux, instala `libsdl2-dev` dentro de WSL una sola vez:
    ```bash
    sudo apt update
    sudo apt install -y build-essential libsdl2-dev libgl1-mesa-dev
    make gui
    ```
-   - **Windows 11 (y Windows 10 actualizado con WSL2):** Gracias a **WSLg** (incluido por defecto en WSL2 moderno), la ventana gráfica de Linux se abrirá directamente en tu escritorio de Windows sin configurar nada extra.
-   - **Si aparece el error `Could not initialize SDL: No available video device`:** Significa que tu versión de WSL no tiene WSLg habilitado. Puedes actualizar WSL ejecutando `wsl --update` en PowerShell como administrador, compilar de forma nativa en Windows (ver sección 3), o usar `make run` para operar desde la interfaz de consola.
+   - **Windows 11 (y Windows 10 actualizado con WSL2):** Gracias a **WSLg**, la ventana gráfica de Linux se abrirá directamente en tu escritorio de Windows sin configurar nada extra.
+   - **Si aparece el error `Could not initialize SDL: No available video device`:** Actualiza WSL ejecutando `wsl --update` en PowerShell como administrador o compila de forma nativa en Windows (ver sección 3).
+
+2. **Para ejecutar la suite de pruebas (`make test`):**
+   ```bash
+   make test
+   ```
 
 ---
 
 ### 3. Windows Nativo (PowerShell / CMD con MinGW-w64 o MSYS2 — sin WSL)
 
-En Windows nativo (`OS=Windows_NT`), el `Makefile` detecta el sistema automáticamente y compila `make gui` usando el backend **Win32 + OpenGL (`imgui_impl_win32`)** ya incluido en la carpeta `IMGUI/` del repositorio.
+En Windows nativo (`OS=Windows_NT`), el `Makefile` detecta el sistema automáticamente y compila `make gui` usando el backend **Win32 + OpenGL (`imgui_impl_win32`)** con enlace estático y sin ventana de consola (`-static -static-libgcc -static-libstdc++ -mwindows`).
 
 - **Ventaja:** **Cero instalaciones adicionales**. No necesitas descargar SDL2, DLLs ni paquetes externos; únicamente necesitas un compilador `g++` (MinGW-w64 / MSYS2) y `make` en tu `PATH`.
 - **Requisitos:** MinGW-w64 (por ejemplo vía [MSYS2](https://www.msys2.org/) instalando `mingw-w64-x86_64-gcc` y `make`, o WinLibs).
 
 **Ejecución desde PowerShell, CMD o terminal MSYS2:**
 ```powershell
-make run    # Interfaz CLI en consola
-make gui    # Interfaz gráfica nativa Win32 (sin instalar SDL2)
+make gui    # Interfaz gráfica nativa Win32 (enlace estático, sin consola)
 make test   # Suite de pruebas automatizadas
 ```
 
-> **Nota:** Si tu distribución de MinGW trae el ejecutable con el nombre `mingw32-make` en lugar de `make`, ejecuta `mingw32-make run`, `mingw32-make gui` o `mingw32-make test`.
+> **Nota:** Si tu distribución de MinGW trae el ejecutable con el nombre `mingw32-make` en lugar de `make`, ejecuta `mingw32-make gui` o `mingw32-make test`.
 
 ---
 
@@ -137,20 +136,18 @@ make test   # Suite de pruebas automatizadas
    ```bash
    brew install sdl2
    ```
-   *(Para `make run` y `make test` no es necesario instalar SDL2).*
 
 **Ejecución:**
 ```bash
-make run    # Interfaz CLI en terminal
 make gui    # Interfaz gráfica de escritorio (Dear ImGui)
 make test   # Suite de pruebas automatizadas
 ```
 
 ---
 
-## Catálogo Precargado de Prueba
+## Catálogo Precargado y Persistencia JSON
 
-Tanto la interfaz CLI (`make run`) como la interfaz gráfica (`make gui`) inician con 3 productos y sus árboles de recetas multinivel precargados para pruebas inmediatas en el POS y en Cocina:
+La aplicación sincroniza automáticamente su estado con `data/bakery_data.json` (y en ausencia del archivo inicializa con 3 productos y sus árboles de receta multinivel):
 
 | SKU | Producto | Estructura de Receta |
 | :--- | :--- | :--- |
@@ -164,23 +161,34 @@ Tanto la interfaz CLI (`make run`) como la interfaz gráfica (`make gui`) inicia
 
 ```text
 bakery-system/
-├── include/                   # Archivos de cabecera (.hpp)
-│   ├── ProductoPanaderia.hpp  # Entidad de producto (SKU, precios, masa, alérgenos)
-│   ├── receta.hpp             # Árbol N-ario MTreeNode y explosión DFS de insumos
-│   ├── LoteProduccion.hpp     # Lista enlazada SLList de trazabilidad por lote
-│   ├── GestionPerecederos.hpp # Min-Heap DynHeap con política FEFO
-│   └── SistemaPanaderia.hpp   # Integración POS con Tabla Hash (HashMap + FNV-1a)
-├── src/                       # Implementación (.cpp) y puntos de entrada
+├── include/                        # Archivos de cabecera (.hpp)
+│   ├── ProductoPanaderia.hpp       # Entidad de producto (SKU, precios, masa, alérgenos)
+│   ├── receta.hpp                  # Árbol N-ario MTreeNode y explosión DFS de insumos
+│   ├── LoteProduccion.hpp          # Lista enlazada SLList de trazabilidad por lote
+│   ├── GestionPerecederos.hpp      # Min-Heap DynHeap con política FEFO
+│   ├── MovimientoKardex.hpp        # Modelo de movimientos para el Kardex
+│   ├── KardexInventario.hpp        # Árbol AVL de movimientos indexado por fecha
+│   ├── SistemaPanaderia.hpp        # Núcleo unificado (HashMap FNV-1a, POS, JSON)
+│   ├── TareaProduccion.hpp         # Entidad de tarea diaria de cocina
+│   ├── CriteriosOrdenamiento.hpp   # Enums y functores dinámicos de comparación
+│   ├── OrdenamientoProduccion.hpp  # Fachada sobre InsertionSort, MergeSort y QuickSort
+│   └── BenchmarkOrdenamiento.hpp   # Motor estadístico de benchmarking en microsegundos
+├── src/                            # Implementación (.cpp) y puntos de entrada
 │   ├── ProductoPanaderia.cpp
 │   ├── receta.cpp
 │   ├── LoteProduccion.cpp
+│   ├── GestionPerecederos.cpp
+│   ├── KardexInventario.cpp
 │   ├── SistemaPanaderia.cpp
-│   ├── main.cpp               # Punto de entrada CLI (make run)
-│   ├── gui.cpp                # Punto de entrada GUI Dear ImGui (make gui)
-│   └── test.cpp               # Suite de pruebas automatizadas (make test)
-├── DESIGNAR/                  # Biblioteca de estructuras de datos ULA (header-only)
-├── IMGUI/                     # Dear ImGui v1.91.8 + backends OpenGL3 / SDL2 / Win32
-├── Makefile                   # Compilación multiplataforma (CLI, GUI y Tests)
-├── build/                     # Archivos objeto generados (ignorado por Git)
-└── bin/                       # Ejecutables compilados (ignorado por Git)
+│   ├── BenchmarkOrdenamiento.cpp
+│   ├── gui.cpp                     # Punto de entrada principal GUI Dear ImGui (make gui)
+│   ├── test.cpp                    # Suite de pruebas automatizadas (make test)
+│   └── main.cpp                    # Punto de entrada CLI legado (make run)
+├── data/                           # Persistencia JSON en tiempo de ejecución
+├── docs/                           # Informes técnicos y documentación por fase
+├── DESIGNAR/                       # Biblioteca de estructuras de datos ULA (header-only)
+├── IMGUI/                          # Dear ImGui v1.91.8 + backends OpenGL3 / SDL2 / Win32
+├── Makefile                        # Compilación multiplataforma (GUI principal, Tests, CLI legado)
+├── build/                          # Archivos objeto generados (ignorado por Git)
+└── bin/                            # Ejecutables compilados (ignorado por Git)
 ```

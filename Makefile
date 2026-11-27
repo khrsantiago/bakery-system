@@ -63,7 +63,7 @@ INCLUDES       := $(wildcard $(INCDIR)/*.hpp)
 SOURCES        := $(wildcard $(SRCDIR)/*.cpp)
 IMGUI_SOURCES  := $(filter-out $(IMGUI_BACKEND_EXCLUDE), $(wildcard $(IMGUI_DIR)/*.cpp))
 
-# Separación de módulos comunes frente a los puntos de entrada (main CLI, gui, test)
+# Separación de módulos comunes frente a los puntos de entrada (GUI principal, Tests, CLI legado)
 COMMON_SOURCES := $(filter-out $(SRCDIR)/main.cpp $(SRCDIR)/gui.cpp $(SRCDIR)/test.cpp, $(SOURCES))
 COMMON_OBJECTS := $(COMMON_SOURCES:$(SRCDIR)/%.cpp=$(BUILDDIR)/%.o)
 IMGUI_OBJECTS  := $(IMGUI_SOURCES:$(IMGUI_DIR)/%.cpp=$(BUILDDIR)/imgui_%.o)
@@ -71,7 +71,7 @@ MAIN_OBJECT    := $(BUILDDIR)/main.o
 GUI_OBJECT     := $(BUILDDIR)/gui.o
 TEST_OBJECT    := $(BUILDDIR)/test.o
 
-all: $(TARGET)
+all: $(GUI_TARGET)
 
 # Compilación del punto de entrada de la Interfaz Gráfica (usa cabeceras SDL2/ImGui)
 $(GUI_OBJECT): $(SRCDIR)/gui.cpp $(INCLUDES)
@@ -85,19 +85,19 @@ $(BUILDDIR)/imgui_%.o: $(IMGUI_DIR)/%.cpp
 	@echo "Compilando ImGui: $<"
 	$(CXX) -g -std=c++17 -O2 -w $(GUI_INCLUDEPATH) -c $< -o $@
 
-# Compilación de los archivos .cpp propios del proyecto (CLI, dominio y pruebas)
+# Compilación de los archivos .cpp propios del proyecto (dominio, benchmark y pruebas)
 $(BUILDDIR)/%.o: $(SRCDIR)/%.cpp $(INCLUDES)
 	@$(MKDIR_BUILD)
 	@echo "Compilando: $<"
 	$(CXX) $(FLAGS) $(INCLUDEPATH) -c $< -o $@
 
-# Enlace del ejecutable CLI (Interfaz de consola - no requiere SDL2)
+# Enlace del ejecutable CLI legado (Interfaz de consola - no requiere SDL2)
 $(TARGET): $(MAIN_OBJECT) $(COMMON_OBJECTS)
 	@$(MKDIR_BIN)
-	@echo "Enlazando ejecutable CLI: $@"
+	@echo "Enlazando ejecutable CLI (legado): $@"
 	$(CXX) $(FLAGS) $(MAIN_OBJECT) $(COMMON_OBJECTS) -o $@
 
-# Enlace del ejecutable GUI (Interfaz gráfica de escritorio - Dear ImGui + SDL2)
+# Enlace del ejecutable GUI (Objetivo principal - Dear ImGui + SDL2/Win32)
 $(GUI_TARGET): $(GUI_OBJECT) $(COMMON_OBJECTS) $(IMGUI_OBJECTS)
 	@$(MKDIR_BIN)
 	@echo "Enlazando ejecutable GUI: $@"
@@ -109,7 +109,7 @@ $(TEST_TARGET): $(TEST_OBJECT) $(COMMON_OBJECTS)
 	@echo "Enlazando ejecutable de pruebas: $@"
 	$(CXX) $(FLAGS) $(TEST_OBJECT) $(COMMON_OBJECTS) -o $@
 
-# Ejecutar el sistema en modo CLI
+# Ejecutar el sistema en modo CLI (legado / descontinuado para nuevos modulos)
 run: $(TARGET)
 	$(EXEC)
 
