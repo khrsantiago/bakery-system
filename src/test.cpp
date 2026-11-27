@@ -1,7 +1,10 @@
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include "SistemaPanaderia.hpp"
 #include "KardexInventario.hpp"
+#include "OrdenamientoProduccion.hpp"
+#include "BenchmarkOrdenamiento.hpp"
 
 int main()
 {
@@ -429,6 +432,174 @@ int main()
     {
         return 1;
     }
+
+    // 11. Prueba de Planificación, Algoritmos de Ordenamiento y Benchmark (Semana 4)
+    std::cout << "\n==================================================\n";
+    std::cout << "  PRUEBA DE ORDENAMIENTO Y BENCHMARK (SEMANA 4)\n";
+    std::cout << "==================================================\n\n";
+
+    // Casos borde: listas de tamano 0 y 1
+    Designar::DynArray<Bakery::TareaProduccion> listaVacia =
+        Bakery::generarListaPrueba(0, Bakery::EstadoLista::ALEATORIO, Bakery::CriterioOrdenamiento::HORA_ENTREGA);
+    Bakery::ordenarPlanificacion(listaVacia, Bakery::AlgoritmoOrdenamiento::INSERTION_SORT, Bakery::CriterioOrdenamiento::HORA_ENTREGA);
+    Bakery::ordenarPlanificacion(listaVacia, Bakery::AlgoritmoOrdenamiento::MERGE_SORT, Bakery::CriterioOrdenamiento::TIEMPO_PROCESO);
+    Bakery::ordenarPlanificacion(listaVacia, Bakery::AlgoritmoOrdenamiento::QUICK_SORT, Bakery::CriterioOrdenamiento::PRIORIDAD);
+
+    Designar::DynArray<Bakery::TareaProduccion> listaUnitaria =
+        Bakery::generarListaPrueba(1, Bakery::EstadoLista::INVERSO, Bakery::CriterioOrdenamiento::PRIORIDAD);
+    Bakery::ordenarPlanificacion(listaUnitaria, Bakery::AlgoritmoOrdenamiento::QUICK_SORT, Bakery::CriterioOrdenamiento::PRIORIDAD);
+    bool bordeOrdenOk = listaVacia.is_empty() && (listaUnitaria.size() == static_cast<Designar::nat_t>(1));
+    std::cout << "[+] Casos borde (n=0 y n=1): " << (bordeOrdenOk ? "OK" : "FALLO") << "\n";
+    if (!bordeOrdenOk)
+    {
+        return 1;
+    }
+
+    // Validacion de generadores en todos los tamanos requeridos
+    const int tamanosPrueba[] = {20, 50, 100, 500, 1000};
+    bool tamanosOk = true;
+    for (int n : tamanosPrueba)
+    {
+        Designar::DynArray<Bakery::TareaProduccion> gen =
+            Bakery::generarListaPrueba(n, Bakery::EstadoLista::ALEATORIO, Bakery::CriterioOrdenamiento::HORA_ENTREGA);
+        if (gen.size() != static_cast<Designar::nat_t>(n))
+        {
+            tamanosOk = false;
+            break;
+        }
+    }
+    std::cout << "[+] Generador de escenarios (n=20,50,100,500,1000 sin out_of_range): "
+              << (tamanosOk ? "OK" : "FALLO") << "\n";
+    if (!tamanosOk)
+    {
+        return 1;
+    }
+
+    auto verificarOrden = [](const Designar::DynArray<Bakery::TareaProduccion>& arr,
+                             Bakery::CriterioOrdenamiento crit) -> bool {
+        for (Designar::nat_t i = 1; i < arr.size(); ++i)
+        {
+            switch (crit)
+            {
+                case Bakery::CriterioOrdenamiento::HORA_ENTREGA:
+                    if (Bakery::CompararPorHoraEntrega()(arr[i], arr[i - 1]))
+                    {
+                        return false;
+                    }
+                    break;
+                case Bakery::CriterioOrdenamiento::TIEMPO_PROCESO:
+                    if (Bakery::CompararPorTiempoProceso()(arr[i], arr[i - 1]))
+                    {
+                        return false;
+                    }
+                    break;
+                case Bakery::CriterioOrdenamiento::PRIORIDAD:
+                    if (Bakery::CompararPorPrioridad()(arr[i], arr[i - 1]))
+                    {
+                        return false;
+                    }
+                    break;
+            }
+        }
+        return true;
+    };
+
+    const Bakery::AlgoritmoOrdenamiento algos[] = {
+        Bakery::AlgoritmoOrdenamiento::INSERTION_SORT,
+        Bakery::AlgoritmoOrdenamiento::MERGE_SORT,
+        Bakery::AlgoritmoOrdenamiento::QUICK_SORT
+    };
+    const Bakery::CriterioOrdenamiento crits[] = {
+        Bakery::CriterioOrdenamiento::HORA_ENTREGA,
+        Bakery::CriterioOrdenamiento::TIEMPO_PROCESO,
+        Bakery::CriterioOrdenamiento::PRIORIDAD
+    };
+    const Bakery::EstadoLista estados[] = {
+        Bakery::EstadoLista::ALEATORIO,
+        Bakery::EstadoLista::CASI_ORDENADO,
+        Bakery::EstadoLista::ORDENADO,
+        Bakery::EstadoLista::INVERSO
+    };
+
+    bool todosOrdenadosOk = true;
+    for (auto crit : crits)
+    {
+        for (auto est : estados)
+        {
+            Designar::DynArray<Bakery::TareaProduccion> base = Bakery::generarListaPrueba(100, est, crit);
+            for (auto algo : algos)
+            {
+                Designar::DynArray<Bakery::TareaProduccion> copia = base;
+                Bakery::ordenarPlanificacion(copia, algo, crit);
+                if (copia.size() != static_cast<Designar::nat_t>(100) || !verificarOrden(copia, crit))
+                {
+                    todosOrdenadosOk = false;
+                }
+            }
+        }
+    }
+    std::cout << "[+] Ordenamiento correcto (3 algoritmos x 3 criterios x 4 escenarios, n=100): "
+              << (todosOrdenadosOk ? "OK" : "FALLO") << "\n";
+    if (!todosOrdenadosOk)
+    {
+        return 1;
+    }
+
+    Designar::DynArray<Bakery::ResultadoBenchmark> bench100 =
+        Bakery::ejecutarBenchmarkCompleto(100, Bakery::CriterioOrdenamiento::HORA_ENTREGA, 5);
+    bool bench100Ok = (bench100.size() == static_cast<Designar::nat_t>(12));
+
+    Designar::DynArray<Bakery::ResultadoBenchmark> suite =
+        Bakery::ejecutarSuiteBenchmark(Bakery::CriterioOrdenamiento::HORA_ENTREGA, 10);
+    bool suiteOk = (suite.size() == static_cast<Designar::nat_t>(60));
+
+    auto validarMetricas = [](const Designar::DynArray<Bakery::ResultadoBenchmark>& res) -> bool {
+        for (Designar::nat_t i = 0; i < res.size(); ++i)
+        {
+            const Bakery::ResultadoBenchmark& r = res[i];
+            if (r.repeticiones < 1 ||
+                r.tiempoMinimoUs < 0.0 ||
+                r.tiempoMinimoUs > r.tiempoPromedioUs + 1e-9 ||
+                r.tiempoPromedioUs > r.tiempoMaximoUs + 1e-9)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    bool statsOk = bench100Ok && suiteOk && validarMetricas(bench100) && validarMetricas(suite);
+    std::cout << "[+] Benchmark completo (12 filas) y Suite (60 filas, 0 <= min <= prom <= max): "
+              << (statsOk ? "OK" : "FALLO") << "\n\n";
+    if (!statsOk)
+    {
+        return 1;
+    }
+
+    std::cout << "  Resumen empirico (Criterio: Hora de Entrega, 10 repeticiones, tiempos en us):\n";
+    std::cout << "  " << std::left
+              << std::setw(6) << "n"
+              << std::setw(15) << "Escenario"
+              << std::setw(15) << "Algoritmo"
+              << std::right
+              << std::setw(10) << "Min(us)"
+              << std::setw(10) << "Prom(us)"
+              << std::setw(10) << "Max(us)" << "\n";
+    std::cout << "  ------------------------------------------------------------------\n";
+    std::cout << std::fixed << std::setprecision(2);
+    for (Designar::nat_t i = 0; i < suite.size(); ++i)
+    {
+        const Bakery::ResultadoBenchmark& r = suite[i];
+        std::cout << "  " << std::left
+                  << std::setw(6) << r.tamano
+                  << std::setw(15) << r.getNombreEstado()
+                  << std::setw(15) << r.getNombreAlgoritmo()
+                  << std::right
+                  << std::setw(10) << r.tiempoMinimoUs
+                  << std::setw(10) << r.tiempoPromedioUs
+                  << std::setw(10) << r.tiempoMaximoUs << "\n";
+    }
+    std::cout << "\n";
 
     return 0;
 }

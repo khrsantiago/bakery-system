@@ -12,16 +12,25 @@ namespace Bakery {
  */
 template <typename Compare>
 inline void insertionSort(Designar::DynArray<TareaProduccion>& arr, Compare comp) {
+    if (arr.size() <= 1) {
+        return;
+    }
     Designar::insertion_sort(arr, comp);
 }
 
 template <typename Compare>
 inline void mergeSort(Designar::DynArray<TareaProduccion>& arr, Compare comp) {
+    if (arr.size() <= 1) {
+        return;
+    }
     Designar::merge_sort(arr, comp);
 }
 
 template <typename Compare>
 inline void quickSort(Designar::DynArray<TareaProduccion>& arr, Compare comp) {
+    if (arr.size() <= 1) {
+        return;
+    }
     Designar::quicksort(arr, comp);
 }
 
@@ -31,6 +40,10 @@ inline void quickSort(Designar::DynArray<TareaProduccion>& arr, Compare comp) {
 inline void ordenarPlanificacion(Designar::DynArray<TareaProduccion>& tareas,
                                   AlgoritmoOrdenamiento algo,
                                   CriterioOrdenamiento criterio) {
+    if (tareas.size() <= 1) {
+        return;
+    }
+
     auto ejecutarAlgoritmo = [&](auto comp) {
         switch (algo) {
             case AlgoritmoOrdenamiento::INSERTION_SORT:

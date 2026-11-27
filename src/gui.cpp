@@ -1,9 +1,12 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -24,6 +27,8 @@
 #endif
 
 #include "SistemaPanaderia.hpp"
+#include "OrdenamientoProduccion.hpp"
+#include "BenchmarkOrdenamiento.hpp"
 
 namespace
 {
@@ -1576,7 +1581,630 @@ namespace
     }
 
     /**
-     * Dibuja la ventana principal anclada y las 5 pestañas de la aplicación.
+     * Construye una jornada diaria de produccion representativa usando los SKU reales del catalogo.
+     */
+    Designar::DynArray<Bakery::TareaProduccion> cargarJornadaInicial(const SistemaPanaderia& sistema)
+    {
+        struct PlantillaOrden
+        {
+            const char* id;
+            const char* skuFallback;
+            int horaEntrega;
+            int procesoFallback;
+            const char* horno;
+            int prioridad;
+        };
+
+        const PlantillaOrden plantillas[] = {
+            {"ORD-0001", "PAN-JAM-001", 510, 215, "Horno Rotativo", 2},
+            {"ORD-0002", "PAN-CAN-001", 390, 112, "Horno de Solera", 1},
+            {"ORD-0003", "PAN-CAM-001", 690, 280, "Horno de Solera", 2},
+            {"ORD-0004", "PAN-JAM-001", 435, 215, "Horno Rotativo", 1},
+            {"ORD-0005", "PAN-CAN-001", 840, 112, "Horno de Conveccion", 3},
+            {"ORD-0006", "PAN-CAM-001", 465, 280, "Horno de Solera", 1},
+            {"ORD-0007", "PAN-JAM-001", 600, 215, "Horno Rotativo", 3},
+            {"ORD-0008", "PAN-CAN-001", 375, 112, "Horno de Solera", 1},
+            {"ORD-0009", "PAN-CAM-001", 750, 280, "Horno de Solera", 2},
+            {"ORD-0010", "PAN-JAM-001", 540, 215, "Horno Rotativo", 2},
+            {"ORD-0011", "PAN-CAN-001", 900, 112, "Horno de Conveccion", 3},
+            {"ORD-0012", "PAN-CAM-001", 450, 280, "Horno de Solera", 2}
+        };
+
+        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerListaProductos();
+        const size_t totalPlantillas = sizeof(plantillas) / sizeof(plantillas[0]);
+        Designar::DynArray<Bakery::TareaProduccion> jornada(totalPlantillas);
+
+        for (size_t i = 0; i < totalPlantillas; ++i)
+        {
+            const PlantillaOrden& pl = plantillas[i];
+            std::string sku = pl.skuFallback;
+            int tiempoProc = pl.procesoFallback;
+
+            if (!productos.is_empty())
+            {
+                const ProductoPanaderia* prod = productos[i % productos.size()];
+                if (prod != nullptr)
+                {
+                    sku = prod->getSKU();
+                    int sumaTiempos = prod->getTiempoFermentacion() + prod->getTiempoHorneado();
+                    if (sumaTiempos > 0)
+                    {
+                        tiempoProc = sumaTiempos;
+                    }
+                }
+            }
+
+            jornada.append(Bakery::TareaProduccion(
+                pl.id, sku, pl.horaEntrega, tiempoProc, pl.horno, pl.prioridad
+            ));
+        }
+
+        return jornada;
+    }
+
+    /**
+     * Busca el minimo tiempo promedio dentro del grupo (tamano, estado) para calcular factores relativos.
+     */
+    double obtenerMejorPromedioGrupo(const Designar::DynArray<Bakery::ResultadoBenchmark>& resultados,
+                                     int tamano,
+                                     Bakery::EstadoLista estado)
+    {
+        double mejor = -1.0;
+        for (Designar::nat_t i = 0; i < resultados.size(); ++i)
+        {
+            const Bakery::ResultadoBenchmark& r = resultados[i];
+            if (r.tamano == tamano && r.estado == estado)
+            {
+                if (mejor < 0.0 || r.tiempoPromedioUs < mejor)
+                {
+                    mejor = r.tiempoPromedioUs;
+                }
+            }
+        }
+        return mejor;
+    }
+
+    /**
+     * Pestaña 6: Planificacion Diaria de Produccion (Ordenamiento) y Benchmark Comparativo (us).
+     */
+    void renderPestanaPlanificacionYBenchmark(SistemaPanaderia& sistema)
+    {
+        static Designar::DynArray<Bakery::TareaProduccion> jornada;
+        static bool jornadaInicializada = false;
+        static int idxCriterioPlan = 0;
+        static int idxAlgoPlan = 0;
+        static int ultimoIdxCriterioPlan = -1;
+        static int ultimoIdxAlgoPlan = -1;
+        static double ultimoTiempoPlanUs = 0.0;
+        static bool formAbierto = false;
+        static Designar::rng_t rngDesorden(20261127ULL);
+
+        static char nuevaOrdenId[32] = "ORD-0013";
+        static int idxSkuNueva = 0;
+        static char nuevaSkuManual[64] = "PAN-JAM-001";
+        static int ultimoIdxSkuCombo = -1;
+        static int nuevaHora = 9;
+        static int nuevoMinuto = 30;
+        static int nuevoTiempoProc = 140;
+        static int idxHornoNuevo = 0;
+        static int idxPrioNueva = 0;
+        static std::string msgNuevaTarea;
+
+        static const int TAMANOS_BENCH[] = {20, 50, 100, 500, 1000};
+        static const char* LABELS_TAMANOS[] = {"20 tareas", "50 tareas", "100 tareas", "500 tareas", "1000 tareas"};
+        static int idxTamBench = 2;
+        static int idxCriterioBench = 0;
+        static int repsBench = 15;
+        static Designar::DynArray<Bakery::ResultadoBenchmark> resultadosBench;
+        static bool benchInicializado = false;
+        static std::string resumenBench;
+
+        const char* labelsCriterios[] = {
+            "Hora de Entrega (Ascendente)",
+            "Tiempo de Proceso (Descendente)",
+            "Prioridad (1 Alta -> 3 Baja)"
+        };
+        const char* labelsAlgoritmos[] = {
+            "InsertionSort (Adaptativo)",
+            "MergeSort (Estable O(n log n))",
+            "QuickSort (O(n log n) prom.)"
+        };
+        const Bakery::CriterioOrdenamiento criteriosEnum[] = {
+            Bakery::CriterioOrdenamiento::HORA_ENTREGA,
+            Bakery::CriterioOrdenamiento::TIEMPO_PROCESO,
+            Bakery::CriterioOrdenamiento::PRIORIDAD
+        };
+        const Bakery::AlgoritmoOrdenamiento algoritmosEnum[] = {
+            Bakery::AlgoritmoOrdenamiento::INSERTION_SORT,
+            Bakery::AlgoritmoOrdenamiento::MERGE_SORT,
+            Bakery::AlgoritmoOrdenamiento::QUICK_SORT
+        };
+
+        if (!jornadaInicializada)
+        {
+            jornada = cargarJornadaInicial(sistema);
+            jornadaInicializada = true;
+        }
+
+        const Bakery::CriterioOrdenamiento critPlan = criteriosEnum[idxCriterioPlan];
+        const Bakery::AlgoritmoOrdenamiento algoPlan = algoritmosEnum[idxAlgoPlan];
+
+        if (ultimoIdxCriterioPlan != idxCriterioPlan || ultimoIdxAlgoPlan != idxAlgoPlan)
+        {
+            ultimoTiempoPlanUs = Bakery::medirTiempoEjecucion(jornada, algoPlan, critPlan);
+            ultimoIdxCriterioPlan = idxCriterioPlan;
+            ultimoIdxAlgoPlan = idxAlgoPlan;
+        }
+
+        if (!benchInicializado)
+        {
+            resultadosBench = Bakery::ejecutarBenchmarkCompleto(
+                TAMANOS_BENCH[idxTamBench], criteriosEnum[idxCriterioBench], repsBench
+            );
+            benchInicializado = true;
+            resumenBench = "Benchmark inicial listo para n = 100 (" +
+                           Bakery::nombreCriterio(criteriosEnum[idxCriterioBench]) + ", " +
+                           std::to_string(repsBench) + " rep.).";
+        }
+
+        ImGui::TextColored(ImVec4(0.45f, 0.25f, 0.08f, 1.0f),
+                           "Planificacion Diaria de Cocina y Benchmark Comparativo (Designar::DynArray)");
+        ImGui::TextWrapped("Reordene las ordenes de produccion por criterio operativo y compare empiricamente "
+                           "InsertionSort, MergeSort y QuickSort en microsegundos (us) bajo 4 escenarios de entrada.");
+        ImGui::Spacing();
+
+        const float em = ImGui::GetFontSize();
+        const float anchoIzq = (ImGui::GetContentRegionAvail().x - 14.0f) * 0.50f;
+
+        // =====================================================================
+        // PANEL IZQUIERDO: PLANIFICACION DIARIA DE COCINA
+        // =====================================================================
+        ImGui::BeginChild("PanelPlanificacionCocina", ImVec2(anchoIzq, 0.0f),
+                          ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::TextColored(ImVec4(0.45f, 0.25f, 0.08f, 1.0f),
+                           "Planificacion Diaria de Produccion (%zu tareas)", jornada.size());
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.62f);
+        ImGui::Combo("Criterio", &idxCriterioPlan, labelsCriterios, 3);
+
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.62f);
+        ImGui::Combo("Algoritmo", &idxAlgoPlan, labelsAlgoritmos, 3);
+
+        if (ImGui::Button("Reordenar"))
+        {
+            ultimoTiempoPlanUs = Bakery::medirTiempoEjecucion(
+                jornada, algoritmosEnum[idxAlgoPlan], criteriosEnum[idxCriterioPlan]
+            );
+            ultimoIdxCriterioPlan = idxCriterioPlan;
+            ultimoIdxAlgoPlan = idxAlgoPlan;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Desordenar"))
+        {
+            if (jornada.size() > 1)
+            {
+                for (Designar::nat_t i = jornada.size() - 1; i > 0; --i)
+                {
+                    std::uniform_int_distribution<Designar::nat_t> distPos(0, i);
+                    Designar::nat_t j = distPos(rngDesorden);
+                    if (i != j)
+                    {
+                        std::swap(jornada[i], jornada[j]);
+                    }
+                }
+            }
+            ultimoTiempoPlanUs = -1.0;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Restaurar Jornada"))
+        {
+            jornada = cargarJornadaInicial(sistema);
+            ultimoTiempoPlanUs = Bakery::medirTiempoEjecucion(
+                jornada, algoritmosEnum[idxAlgoPlan], criteriosEnum[idxCriterioPlan]
+            );
+            ultimoIdxCriterioPlan = idxCriterioPlan;
+            ultimoIdxAlgoPlan = idxAlgoPlan;
+        }
+
+        if (ultimoTiempoPlanUs >= 0.0)
+        {
+            ImGui::TextColored(ImVec4(0.10f, 0.50f, 0.20f, 1.0f),
+                               "Ordenado con %s por %s en %.2f us",
+                               Bakery::nombreAlgoritmo(algoritmosEnum[idxAlgoPlan]).c_str(),
+                               Bakery::nombreCriterio(criteriosEnum[idxCriterioPlan]).c_str(),
+                               ultimoTiempoPlanUs);
+        }
+        else
+        {
+            ImGui::TextColored(ImVec4(0.75f, 0.40f, 0.05f, 1.0f),
+                               "Lista desordenada manualmente. Presione 'Reordenar' o cambie criterio/algoritmo.");
+        }
+
+        ImGui::Spacing();
+        const float altoTablaPlan = std::max(
+            10.0f * em,
+            ImGui::GetContentRegionAvail().y - (formAbierto ? 14.5f * em : 2.6f * em)
+        );
+
+        if (ImGui::BeginTable("TablaPlanificacionCocina", 8,
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                              ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                              ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
+                              ImVec2(0.0f, altoTablaPlan)))
+        {
+            ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 2.2f * em);
+            ImGui::TableSetupColumn("ID Orden", ImGuiTableColumnFlags_WidthFixed, 5.8f * em);
+            ImGui::TableSetupColumn("SKU", ImGuiTableColumnFlags_WidthFixed, 7.6f * em);
+            ImGui::TableSetupColumn("Producto (Hash O(1))", ImGuiTableColumnFlags_WidthFixed, 13.0f * em);
+            ImGui::TableSetupColumn("Entrega", ImGuiTableColumnFlags_WidthFixed, 4.8f * em);
+            ImGui::TableSetupColumn("Proceso", ImGuiTableColumnFlags_WidthFixed, 5.4f * em);
+            ImGui::TableSetupColumn("Horno", ImGuiTableColumnFlags_WidthFixed, 9.6f * em);
+            ImGui::TableSetupColumn("Prioridad", ImGuiTableColumnFlags_WidthFixed, 5.8f * em);
+            ImGui::TableHeadersRow();
+
+            for (Designar::nat_t i = 0; i < jornada.size(); ++i)
+            {
+                const Bakery::TareaProduccion& t = jornada[i];
+                ImGui::TableNextRow();
+
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Text("%llu", static_cast<unsigned long long>(i + 1));
+
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(t.getIdOrden().c_str());
+
+                ImGui::TableSetColumnIndex(2);
+                ImGui::TextUnformatted(t.getSkuProducto().c_str());
+
+                ImGui::TableSetColumnIndex(3);
+                ImGui::TextUnformatted(sistema.obtenerNombreSKU(t.getSkuProducto()).c_str());
+
+                ImGui::TableSetColumnIndex(4);
+                ImGui::TextUnformatted(t.getHoraEntregaFormateada().c_str());
+
+                ImGui::TableSetColumnIndex(5);
+                ImGui::Text("%d min", t.getTiempoTotalProceso());
+
+                ImGui::TableSetColumnIndex(6);
+                ImGui::TextUnformatted(t.getTipoHorno().c_str());
+
+                ImGui::TableSetColumnIndex(7);
+                if (t.getPrioridad() == 1)
+                {
+                    ImGui::TextColored(ImVec4(0.78f, 0.12f, 0.12f, 1.0f), "1 - Alta");
+                }
+                else if (t.getPrioridad() == 2)
+                {
+                    ImGui::TextColored(ImVec4(0.75f, 0.42f, 0.05f, 1.0f), "2 - Media");
+                }
+                else
+                {
+                    ImGui::TextColored(ImVec4(0.10f, 0.50f, 0.20f, 1.0f), "3 - Baja");
+                }
+            }
+
+            ImGui::EndTable();
+        }
+
+        ImGui::Spacing();
+        formAbierto = ImGui::CollapsingHeader("Agregar Nueva Tarea a la Jornada");
+        if (formAbierto)
+        {
+            const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerListaProductos();
+            if (!productos.is_empty())
+            {
+                if (idxSkuNueva >= static_cast<int>(productos.size()))
+                {
+                    idxSkuNueva = 0;
+                }
+                if (ultimoIdxSkuCombo != idxSkuNueva)
+                {
+                    const ProductoPanaderia* pSel = productos[static_cast<Designar::nat_t>(idxSkuNueva)];
+                    if (pSel != nullptr)
+                    {
+                        std::snprintf(nuevaSkuManual, sizeof(nuevaSkuManual), "%s", pSel->getSKU().c_str());
+                        int suma = pSel->getTiempoFermentacion() + pSel->getTiempoHorneado();
+                        if (suma > 0)
+                        {
+                            nuevoTiempoProc = suma;
+                        }
+                    }
+                    ultimoIdxSkuCombo = idxSkuNueva;
+                }
+
+                const ProductoPanaderia* pActual = productos[static_cast<Designar::nat_t>(idxSkuNueva)];
+                char previewProd[160];
+                std::snprintf(previewProd, sizeof(previewProd), "%s - %s",
+                              pActual->getSKU().c_str(), pActual->getNombre().c_str());
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.65f);
+                if (ImGui::BeginCombo("Producto Catalogo", previewProd))
+                {
+                    for (Designar::nat_t i = 0; i < productos.size(); ++i)
+                    {
+                        const ProductoPanaderia* p = productos[i];
+                        char itemLbl[160];
+                        std::snprintf(itemLbl, sizeof(itemLbl), "%s - %s",
+                                      p->getSKU().c_str(), p->getNombre().c_str());
+                        if (ImGui::Selectable(itemLbl, static_cast<int>(i) == idxSkuNueva))
+                        {
+                            idxSkuNueva = static_cast<int>(i);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+
+            ImGui::SetNextItemWidth(7.5f * em);
+            ImGui::InputText("ID Orden", nuevaOrdenId, sizeof(nuevaOrdenId));
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(9.5f * em);
+            ImGui::InputText("SKU", nuevaSkuManual, sizeof(nuevaSkuManual));
+
+            ImGui::SetNextItemWidth(4.5f * em);
+            ImGui::InputInt("Hora", &nuevaHora, 0, 0);
+            nuevaHora = std::clamp(nuevaHora, 0, 23);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(4.5f * em);
+            ImGui::InputInt("Min", &nuevoMinuto, 0, 0);
+            nuevoMinuto = std::clamp(nuevoMinuto, 0, 59);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(6.0f * em);
+            ImGui::InputInt("Proc.(m)", &nuevoTiempoProc, 5, 15);
+            if (nuevoTiempoProc < 1)
+            {
+                nuevoTiempoProc = 1;
+            }
+
+            const char* hornosOpc[] = {"Horno Rotativo", "Horno de Solera", "Horno de Conveccion"};
+            const char* priosOpc[] = {"1 - Alta", "2 - Media", "3 - Baja"};
+            ImGui::SetNextItemWidth(10.5f * em);
+            ImGui::Combo("Horno", &idxHornoNuevo, hornosOpc, 3);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(7.5f * em);
+            ImGui::Combo("Prio.", &idxPrioNueva, priosOpc, 3);
+
+            if (ImGui::Button("Agregar y Ordenar"))
+            {
+                std::string sId(nuevaOrdenId);
+                std::string sSku(nuevaSkuManual);
+                if (sId.empty() || sSku.empty())
+                {
+                    msgNuevaTarea = "[!] Ingrese un ID de orden y un SKU validos.";
+                }
+                else
+                {
+                    int horaTotalMin = nuevaHora * 60 + nuevoMinuto;
+                    jornada.append(Bakery::TareaProduccion(
+                        sId, sSku, horaTotalMin, nuevoTiempoProc, hornosOpc[idxHornoNuevo], idxPrioNueva + 1
+                    ));
+                    ultimoTiempoPlanUs = Bakery::medirTiempoEjecucion(
+                        jornada, algoritmosEnum[idxAlgoPlan], criteriosEnum[idxCriterioPlan]
+                    );
+                    ultimoIdxCriterioPlan = idxCriterioPlan;
+                    ultimoIdxAlgoPlan = idxAlgoPlan;
+
+                    char nextId[32];
+                    std::snprintf(nextId, sizeof(nextId), "ORD-%04llu",
+                                  static_cast<unsigned long long>(jornada.size() + 1));
+                    std::snprintf(nuevaOrdenId, sizeof(nuevaOrdenId), "%s", nextId);
+                    msgNuevaTarea = "[+] Tarea agregada y lista reordenada.";
+                }
+            }
+            if (!msgNuevaTarea.empty())
+            {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.10f, 0.50f, 0.20f, 1.0f), "%s", msgNuevaTarea.c_str());
+            }
+        }
+
+        ImGui::EndChild();
+
+        ImGui::SameLine();
+
+        // =====================================================================
+        // PANEL DERECHO: BENCHMARK COMPARATIVO EMPIRICO (MICROSEGUNDOS)
+        // =====================================================================
+        ImGui::BeginChild("PanelBenchmarkComparativo", ImVec2(0.0f, 0.0f),
+                          ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::TextColored(ImVec4(0.45f, 0.25f, 0.08f, 1.0f),
+                           "Benchmark Empirico: InsertionSort vs MergeSort vs QuickSort");
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        ImGui::SetNextItemWidth(8.5f * em);
+        ImGui::Combo("Tamano", &idxTamBench, LABELS_TAMANOS, 5);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(11.5f * em);
+        ImGui::Combo("Criterio##Bench", &idxCriterioBench, labelsCriterios, 3);
+
+        ImGui::SetNextItemWidth(6.2f * em);
+        ImGui::InputInt("Repeticiones", &repsBench);
+        repsBench = std::clamp(repsBench, 1, 50);
+        ImGui::SameLine();
+
+        if (ImGui::Button("Benchmark (n actual)"))
+        {
+            resultadosBench = Bakery::ejecutarBenchmarkCompleto(
+                TAMANOS_BENCH[idxTamBench], criteriosEnum[idxCriterioBench], repsBench
+            );
+            resumenBench = "Benchmark ejecutado: n = " + std::to_string(TAMANOS_BENCH[idxTamBench]) +
+                           " | Criterio: " + Bakery::nombreCriterio(criteriosEnum[idxCriterioBench]) +
+                           " | " + std::to_string(repsBench) + " repeticiones por escenario.";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Suite Completa (20..1000)"))
+        {
+            resultadosBench = Bakery::ejecutarSuiteBenchmark(criteriosEnum[idxCriterioBench], repsBench);
+            resumenBench = "Suite completa ejecutada (n = 20, 50, 100, 500, 1000 | 4 escenarios x 3 algos = " +
+                           std::to_string(resultadosBench.size()) + " mediciones, " +
+                           std::to_string(repsBench) + " rep. c/u).";
+        }
+
+        ImGui::TextDisabled("%s", resumenBench.c_str());
+        ImGui::TextWrapped("Nota empirica: en listas pequenas o casi ordenadas del dia anterior, InsertionSort "
+                           "presenta menor overhead constante (O(n) adaptativo). DeSiGNAR aplica ademas un "
+                           "corte hibrido en QuicksortThreshold = %lld.",
+                           static_cast<long long>(Designar::QuicksortThreshold));
+        ImGui::Spacing();
+
+        // Tabla 1: Matriz comparativa por (n, escenario) mostrando promedio en us y el ganador
+        ImGui::Text("1. Matriz Comparativa por Escenario (Tiempo Promedio en us)");
+        const float altoMatriz = std::max(8.5f * em, ImGui::GetContentRegionAvail().y * 0.42f);
+        if (ImGui::BeginTable("TablaMatrizBenchmark", 6,
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                              ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                              ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
+                              ImVec2(0.0f, altoMatriz)))
+        {
+            ImGui::TableSetupColumn("n", ImGuiTableColumnFlags_WidthFixed, 3.2f * em);
+            ImGui::TableSetupColumn("Escenario", ImGuiTableColumnFlags_WidthFixed, 7.6f * em);
+            ImGui::TableSetupColumn("Insertion (us)", ImGuiTableColumnFlags_WidthFixed, 7.6f * em);
+            ImGui::TableSetupColumn("MergeSort (us)", ImGuiTableColumnFlags_WidthFixed, 7.6f * em);
+            ImGui::TableSetupColumn("QuickSort (us)", ImGuiTableColumnFlags_WidthFixed, 7.6f * em);
+            ImGui::TableSetupColumn("Mas Rapido", ImGuiTableColumnFlags_WidthFixed, 7.6f * em);
+            ImGui::TableHeadersRow();
+
+            Designar::nat_t idx = 0;
+            while (idx < resultadosBench.size())
+            {
+                const int nGrupo = resultadosBench[idx].tamano;
+                const Bakery::EstadoLista estGrupo = resultadosBench[idx].estado;
+
+                double tIns = 0.0, tMer = 0.0, tQui = 0.0;
+                bool okIns = false, okMer = false, okQui = false;
+
+                while (idx < resultadosBench.size() &&
+                       resultadosBench[idx].tamano == nGrupo &&
+                       resultadosBench[idx].estado == estGrupo)
+                {
+                    const Bakery::ResultadoBenchmark& r = resultadosBench[idx];
+                    if (r.algoritmo == Bakery::AlgoritmoOrdenamiento::INSERTION_SORT)
+                    {
+                        tIns = r.tiempoPromedioUs;
+                        okIns = true;
+                    }
+                    else if (r.algoritmo == Bakery::AlgoritmoOrdenamiento::MERGE_SORT)
+                    {
+                        tMer = r.tiempoPromedioUs;
+                        okMer = true;
+                    }
+                    else if (r.algoritmo == Bakery::AlgoritmoOrdenamiento::QUICK_SORT)
+                    {
+                        tQui = r.tiempoPromedioUs;
+                        okQui = true;
+                    }
+                    ++idx;
+                }
+
+                double mejorTiempo = -1.0;
+                Bakery::AlgoritmoOrdenamiento mejorAlgo = Bakery::AlgoritmoOrdenamiento::INSERTION_SORT;
+                auto evaluar = [&](bool ok, double t, Bakery::AlgoritmoOrdenamiento a) {
+                    if (ok && (mejorTiempo < 0.0 || t < mejorTiempo))
+                    {
+                        mejorTiempo = t;
+                        mejorAlgo = a;
+                    }
+                };
+                evaluar(okIns, tIns, Bakery::AlgoritmoOrdenamiento::INSERTION_SORT);
+                evaluar(okMer, tMer, Bakery::AlgoritmoOrdenamiento::MERGE_SORT);
+                evaluar(okQui, tQui, Bakery::AlgoritmoOrdenamiento::QUICK_SORT);
+
+                auto imprimirCeldaTiempo = [&](bool ok, double t, Bakery::AlgoritmoOrdenamiento a) {
+                    if (!ok)
+                    {
+                        ImGui::TextUnformatted("-");
+                        return;
+                    }
+                    if (a == mejorAlgo)
+                    {
+                        ImGui::TextColored(ImVec4(0.10f, 0.50f, 0.20f, 1.0f), "%.2f", t);
+                    }
+                    else
+                    {
+                        ImGui::Text("%.2f", t);
+                    }
+                };
+
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Text("%d", nGrupo);
+
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(Bakery::nombreEstadoLista(estGrupo).c_str());
+
+                ImGui::TableSetColumnIndex(2);
+                imprimirCeldaTiempo(okIns, tIns, Bakery::AlgoritmoOrdenamiento::INSERTION_SORT);
+
+                ImGui::TableSetColumnIndex(3);
+                imprimirCeldaTiempo(okMer, tMer, Bakery::AlgoritmoOrdenamiento::MERGE_SORT);
+
+                ImGui::TableSetColumnIndex(4);
+                imprimirCeldaTiempo(okQui, tQui, Bakery::AlgoritmoOrdenamiento::QUICK_SORT);
+
+                ImGui::TableSetColumnIndex(5);
+                ImGui::TextColored(ImVec4(0.10f, 0.50f, 0.20f, 1.0f), "%s",
+                                   Bakery::nombreAlgoritmo(mejorAlgo).c_str());
+            }
+
+            ImGui::EndTable();
+        }
+
+        ImGui::Spacing();
+        ImGui::Text("2. Detalle Estadistico Completo (Min / Promedio / Max en us)");
+        const float altoDetalle = std::max(8.5f * em, ImGui::GetContentRegionAvail().y - 0.3f * em);
+        if (ImGui::BeginTable("TablaDetalleBenchmark", 7,
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                              ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                              ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
+                              ImVec2(0.0f, altoDetalle)))
+        {
+            ImGui::TableSetupColumn("n", ImGuiTableColumnFlags_WidthFixed, 3.2f * em);
+            ImGui::TableSetupColumn("Escenario", ImGuiTableColumnFlags_WidthFixed, 7.6f * em);
+            ImGui::TableSetupColumn("Algoritmo", ImGuiTableColumnFlags_WidthFixed, 7.6f * em);
+            ImGui::TableSetupColumn("Min (us)", ImGuiTableColumnFlags_WidthFixed, 5.2f * em);
+            ImGui::TableSetupColumn("Prom (us)", ImGuiTableColumnFlags_WidthFixed, 5.4f * em);
+            ImGui::TableSetupColumn("Max (us)", ImGuiTableColumnFlags_WidthFixed, 5.2f * em);
+            ImGui::TableSetupColumn("Factor", ImGuiTableColumnFlags_WidthFixed, 5.8f * em);
+            ImGui::TableHeadersRow();
+
+            for (Designar::nat_t i = 0; i < resultadosBench.size(); ++i)
+            {
+                const Bakery::ResultadoBenchmark& r = resultadosBench[i];
+                const double mejorGrupo = obtenerMejorPromedioGrupo(resultadosBench, r.tamano, r.estado);
+                const bool esGanador = (mejorGrupo >= 0.0 && r.tiempoPromedioUs <= mejorGrupo + 1e-9);
+
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0); ImGui::Text("%d", r.tamano);
+                ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(r.getNombreEstado().c_str());
+                ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(r.getNombreAlgoritmo().c_str());
+                ImGui::TableSetColumnIndex(3); ImGui::Text("%.2f", r.tiempoMinimoUs);
+                ImGui::TableSetColumnIndex(4); ImGui::Text("%.2f", r.tiempoPromedioUs);
+                ImGui::TableSetColumnIndex(5); ImGui::Text("%.2f", r.tiempoMaximoUs);
+                ImGui::TableSetColumnIndex(6);
+                if (esGanador)
+                {
+                    ImGui::TextColored(ImVec4(0.10f, 0.50f, 0.20f, 1.0f), "1.00x");
+                }
+                else if (mejorGrupo > 0.0)
+                {
+                    ImGui::Text("%.2fx", r.tiempoPromedioUs / mejorGrupo);
+                }
+                else
+                {
+                    ImGui::TextUnformatted("-");
+                }
+            }
+
+            ImGui::EndTable();
+        }
+
+        ImGui::EndChild();
+    }
+
+    /**
+     * Dibuja la ventana principal anclada y las 6 pestañas de la aplicación.
      */
     void renderizarFramePanaderia(
         ImGuiIO& io,
@@ -1671,6 +2299,13 @@ namespace
             {
                 ImGui::Spacing();
                 renderPestanaKardex(sistema);
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("6. Planificacion y Benchmark"))
+            {
+                ImGui::Spacing();
+                renderPestanaPlanificacionYBenchmark(sistema);
                 ImGui::EndTabItem();
             }
 
