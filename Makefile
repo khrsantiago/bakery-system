@@ -15,7 +15,7 @@ BINDIR      := bin
 
 TARGET      := $(BINDIR)/bakery_system
 GUI_TARGET  := $(BINDIR)/bakery_gui
-TEST_TARGET := $(BINDIR)/test_system
+TEST_TARGET := $(BINDIR)/test
 
 # Detección de Sistema Operativo (Windows vs macOS vs Linux)
 ifeq ($(OS),Windows_NT)
