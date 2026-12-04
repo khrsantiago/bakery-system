@@ -42,6 +42,8 @@ private:
     void desglozarReceta(NodoReceta* r,double cantidadRequerida, Designar::DynArray<ElementoReceta>& insumos);
 public:
     Receta(const ProductoPanaderia& producto);
+    Receta(const Receta&) = delete;
+    Receta& operator=(const Receta&) = delete;
 
     std::string getSKU() const { return codigoSKU; }
     std::string getNombre() const { return nombre; }

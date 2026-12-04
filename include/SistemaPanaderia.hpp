@@ -39,6 +39,8 @@ private:
     
 public:
     SistemaPanaderia();
+    SistemaPanaderia(const SistemaPanaderia&) = delete;
+    SistemaPanaderia& operator=(const SistemaPanaderia&) = delete;
     ~SistemaPanaderia();
 
     // =========================================================================

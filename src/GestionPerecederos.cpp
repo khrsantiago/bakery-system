@@ -7,6 +7,11 @@ bool ComparadorVencimiento::operator()(const ProductoPanaderia& a, const Product
 
 GestionPerecederos::GestionPerecederos() = default;
 
+GestionPerecederos::~GestionPerecederos()
+{
+    heapPerecederos.clear();
+}
+
 void GestionPerecederos::registrarPerecedero(const ProductoPanaderia& prod)
 {
     heapPerecederos.insert(prod);
