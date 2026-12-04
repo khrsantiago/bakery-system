@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <string>
 
 #include "BenchmarkOrdenamiento.hpp"
@@ -598,6 +599,144 @@ void probarBenchmarkOrdenamiento()
     std::cout << "\n";
 }
 
+// ============================================================================
+// 9. AUDITORÍA DE MEMORIA, DESTRUCTORES Y CASOS BORDE
+// ============================================================================
+void probarCasosBordeYMemoria()
+{
+    // 9.1 ProductoPanaderia: inicializacion segura, copia sin UB y stock limite
+    {
+        ProductoPanaderia porDefecto;
+        ProductoPanaderia copiaDefecto(porDefecto);
+        assert(copiaDefecto.estaVencido({1, 1, 2026}));
+
+        copiaDefecto.setStockActual(-10);
+        assert(copiaDefecto.getStockActual() == 0);
+
+        copiaDefecto.setStockActual(15);
+        copiaDefecto.reducirStock(-5);
+        copiaDefecto.reducirStock(0);
+        assert(copiaDefecto.getStockActual() == 15);
+
+        copiaDefecto.reducirStock(999);
+        assert(copiaDefecto.getStockActual() == 0);
+    }
+
+    // 9.2 Receta: padre nullptr, cantidades invalidas y destruccion repetida (~Receta)
+    {
+        ProductoPanaderia prod("PAN-EDGE-001", "Pan Borde", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                               60.0, 90, 28.0, 25, 190, 0.90, 10, 2, {20, 12, 2026}, 5.0);
+
+        for (int iter = 0; iter < 25; ++iter)
+        {
+            Receta* r = new Receta(prod);
+            NodoReceta* raiz = r->getRaiz();
+            assert(raiz != nullptr);
+
+            r->agregarElemento(nullptr, ElementoReceta("MP-NULO", 1.0, "kg"));
+            r->agregarElemento(raiz, ElementoReceta("SUB-BORDE", 0.5, "kg", 0.85));
+            NodoReceta* sub = r->buscarElemento("SUB-BORDE");
+            assert(sub != nullptr);
+            r->agregarElemento(sub, ElementoReceta("MP-HAR-001", 0.8, "kg"));
+            r->agregarElemento(sub, ElementoReceta("MP-AGU-001", 0.2, "kg"));
+            r->agregarElemento(raiz, ElementoReceta("MP-SAL-001", 0.02, "kg"));
+
+            Designar::DynArray<ElementoReceta> vacio;
+            r->calcularMateriasPrimas(0.0, vacio);
+            assert(vacio.is_empty());
+            r->calcularMateriasPrimas(-5.0, vacio);
+            assert(vacio.is_empty());
+            r->calcularMateriasPrimas(std::numeric_limits<double>::quiet_NaN(), vacio);
+            assert(vacio.is_empty());
+
+            Designar::DynArray<ElementoReceta> validos;
+            r->calcularMateriasPrimas(10.0, validos);
+            assert(validos.size() == static_cast<Designar::nat_t>(3));
+
+            delete r;
+        }
+    }
+
+    // 9.3 SistemaPanaderia: RAII, eliminacion inmediata, mezcla stack/heap y entradas invalidas
+    {
+        SistemaPanaderia sistema;
+        sistema.cargarDatosPorDefecto();
+        sistema.cargarDatosPorDefecto(); // Segunda recarga consecutiva sin fugar la primera
+        assert(sistema.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+
+        for (int i = 0; i < 20; ++i)
+        {
+            std::string sku = "TMP-SKU-" + std::to_string(i);
+            auto* p = new ProductoPanaderia(sku, "Producto Temporal", TipoMasaBase::CRUJIENTE_RUSTICA,
+                                            62.0, 60, 26.0, 20, 200, 0.90, 0, 5, {15, 12, 2026}, 2.0);
+            assert(sistema.registrarProducto(p, true));
+
+            auto* r1 = new Receta(*p);
+            r1->agregarElemento(r1->getRaiz(), ElementoReceta("MP-HAR-001", 0.7, "kg"));
+            assert(sistema.registrarReceta(r1, true));
+
+            // Reemplazo de receta con liberacion inmediata de r1
+            assert(sistema.eliminarReceta(sku));
+            auto* r2 = new Receta(*p);
+            r2->agregarElemento(r2->getRaiz(), ElementoReceta("MP-HAR-001", 0.8, "kg"));
+            assert(sistema.registrarReceta(r2, true));
+
+            // POS con stock 0, cantidad <= 0 o SKU inexistente
+            assert(!sistema.registrarVentaPOS(sku, 1, {1, 12, 2026}));
+            assert(!sistema.registrarVentaPOS(sku, 0, {1, 12, 2026}));
+            assert(!sistema.registrarVentaPOS(sku, -3, {1, 12, 2026}));
+            assert(!sistema.registrarVentaPOS("NO-EXISTE", 1, {1, 12, 2026}));
+
+            assert(sistema.eliminarProducto(sku));
+            assert(sistema.eliminarReceta(sku));
+            assert(!sistema.existeProducto(sku));
+            assert(!sistema.existeReceta(sku));
+        }
+
+        // Mezcla segura de objetos en stack (tomarPropiedad = false) con heap
+        ProductoPanaderia prodStack("STK-001", "Producto Stack", TipoMasaBase::INTEGRAL,
+                                    65.0, 90, 27.0, 30, 200, 0.90, 5, 1, {20, 12, 2026}, 4.0);
+        Receta recStack(prodStack);
+        recStack.agregarElemento(recStack.getRaiz(), ElementoReceta("MP-HAR-001", 0.9, "kg"));
+        assert(sistema.registrarProducto(&prodStack, false));
+        assert(sistema.registrarReceta(&recStack, false));
+        assert(sistema.eliminarProducto("STK-001"));
+        assert(sistema.eliminarReceta("STK-001"));
+
+        // Pedidos de produccion invalidos no alteran el Kardex
+        const size_t movAntes = sistema.getKardex().totalMovimientos();
+        Designar::DynArray<ElementoReceta> ins;
+        assert(!sistema.procesarPedidoProduccion("PAN-JAM-001", 0.0, {1, 12, 2026}, ins));
+        assert(!sistema.procesarPedidoProduccion("PAN-JAM-001", -2.0, {1, 12, 2026}, ins));
+        assert(!sistema.procesarPedidoProduccion("PAN-JAM-001", std::numeric_limits<double>::quiet_NaN(), {1, 12, 2026}, ins));
+        assert(!sistema.procesarPedidoProduccion("SKU-INEXISTENTE", 5.0, {1, 12, 2026}, ins));
+        assert(ins.is_empty());
+        assert(sistema.getKardex().totalMovimientos() == movAntes);
+    }
+
+    // 9.4 LoteProduccion y GestionPerecederos: copia, vaciado y destructores (~)
+    {
+        LoteProduccion lote("LOT-BORDE-001", "PAN-JAM-001", 5.0, {1, 12, 2026});
+        lote.registrarEvento("Pesaje", "Control inicial", "Tester", {1, 12, 2026});
+        lote.registrarEvento("Horneado", "Control final", "Tester", {1, 12, 2026});
+        LoteProduccion copiaLote = lote;
+        assert(copiaLote.getNumeroEventos() == static_cast<size_t>(2));
+
+        GestionPerecederos almacen;
+        almacen.registrarPerecedero(ProductoPanaderia("MP-A", "Insumo A", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                                    0, 0, 0, 0, 0, 1.0, 5, 1, {5, 12, 2026}, 1.0));
+        almacen.registrarPerecedero(ProductoPanaderia("MP-B", "Insumo B", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                                    0, 0, 0, 0, 0, 1.0, 5, 1, {3, 12, 2026}, 1.0));
+        while (almacen.tienePerecederos())
+        {
+            almacen.despacharProximoAVencer();
+        }
+        assert(almacen.totalPerecederos() == static_cast<size_t>(0));
+    }
+
+    std::cout << "[OK] Auditoria de memoria, destructores y casos borde (RAII, nullptr, stock 0, entradas invalidas)\n";
+}
+
 int main()
 {
     std::cout << "====================================================\n";
@@ -612,6 +751,7 @@ int main()
     probarKardexAVL();
     probarPersistenciaJSON();
     probarBenchmarkOrdenamiento();
+    probarCasosBordeYMemoria();
 
     std::cout << "====================================================\n";
     std::cout << "  TODAS LAS ASERCIONES PASARON CON EXITO\n";

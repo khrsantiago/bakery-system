@@ -1,4 +1,5 @@
 #include "receta.hpp"
+#include <cmath>
 
 ElementoReceta::ElementoReceta()
     : codigoSKU(""), cantidad(0.0), unidadMedida(""), factorRendimiento(1.0) {}
@@ -34,6 +35,10 @@ Receta::Receta(const ProductoPanaderia& producto):codigoSKU(producto.getSKU()),n
 
 void Receta::agregarElemento(NodoReceta* padre,const ElementoReceta& elemento)
 {
+    if (padre == nullptr)
+    {
+        return;
+    }
     NodoReceta* nuevoSubproducto=new NodoReceta(elemento);
     padre->append_child(nuevoSubproducto);
 }
@@ -60,7 +65,7 @@ NodoReceta* Receta::buscarElemento(std::string codigoSKU)
 
 void Receta::desglozarReceta(NodoReceta* r, double cantidadRequerida, Designar::DynArray<ElementoReceta>& insumos)
 {
-    if (r == nullptr) return;
+    if (r == nullptr || !std::isfinite(cantidadRequerida) || cantidadRequerida <= 0.0) return;
     ElementoReceta elementoActual = r->get_key();
     // Caso base: Nodo hoja (materia prima elemental)
     if (r->is_leaf())
@@ -101,7 +106,11 @@ void Receta::calcularMateriasPrimas(double cantidadRequerida, Designar::DynArray
 
 Receta::~Receta()
 {
-    NodoReceta::destroy_tree(raiz);
+    if (raiz != nullptr)
+    {
+        NodoReceta::destroy_tree(raiz);
+        raiz = nullptr;
+    }
 }
 Designar::DynArray<MovimientoKardex> generarMovimientosEgreso(
     const Designar::DynArray<ElementoReceta>& insumosConsolidados,

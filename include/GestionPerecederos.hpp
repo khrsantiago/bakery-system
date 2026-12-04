@@ -19,6 +19,11 @@ private:
 
 public:
     GestionPerecederos();
+    GestionPerecederos(const GestionPerecederos&) = default;
+    GestionPerecederos(GestionPerecederos&&) = default;
+    GestionPerecederos& operator=(const GestionPerecederos&) = default;
+    GestionPerecederos& operator=(GestionPerecederos&&) = default;
+    ~GestionPerecederos();
 
     // Inserta un producto o materia prima al montículo
     void registrarPerecedero(const ProductoPanaderia& prod);
