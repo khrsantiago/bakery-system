@@ -34,6 +34,11 @@ private:
 public:
     LoteProduccion();
     LoteProduccion(std::string codLote, std::string sku, double cantidad, fecha fElab);
+    LoteProduccion(const LoteProduccion&) = default;
+    LoteProduccion(LoteProduccion&&) = default;
+    LoteProduccion& operator=(const LoteProduccion&) = default;
+    LoteProduccion& operator=(LoteProduccion&&) = default;
+    ~LoteProduccion();
 
     std::string getCodigoLote() const { return codigoLote; }
     std::string getCodigoSKU() const { return codigoSKU; }

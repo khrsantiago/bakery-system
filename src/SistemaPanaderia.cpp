@@ -594,6 +594,11 @@ SistemaPanaderia::SistemaPanaderia()
 
 SistemaPanaderia::~SistemaPanaderia()
 {
+    catalogoRecetas.clear();
+    catalogoProductos.clear();
+    catalogoNombresSKU.clear();
+    listaProductos.clear();
+    lotesProduccion.clear();
     limpiarMemoriaPropia();
 }
 
@@ -749,6 +754,13 @@ Receta* SistemaPanaderia::buscarReceta(const std::string& sku)
 
 bool SistemaPanaderia::eliminarProducto(const std::string& sku)
 {
+    ProductoPanaderia** ptrEncontrado = catalogoProductos.search(sku);
+    if (ptrEncontrado == nullptr)
+    {
+        return false;
+    }
+
+    ProductoPanaderia* prod = *ptrEncontrado;
     if (!catalogoProductos.remove(sku))
     {
         return false;
@@ -757,18 +769,71 @@ bool SistemaPanaderia::eliminarProducto(const std::string& sku)
     Designar::DynArray<ProductoPanaderia*> nuevaLista;
     for (size_t i = 0; i < listaProductos.size(); ++i)
     {
-        if (listaProductos[i] != nullptr && listaProductos[i]->getSKU() != sku)
+        if (listaProductos[i] != nullptr && listaProductos[i] != prod && listaProductos[i]->getSKU() != sku)
         {
             nuevaLista.append(listaProductos[i]);
         }
     }
     listaProductos = std::move(nuevaLista);
+
+    bool eraPropio = false;
+    Designar::DynArray<ProductoPanaderia*> nuevosPropios;
+    for (size_t i = 0; i < productosPropios.size(); ++i)
+    {
+        if (productosPropios[i] == prod)
+        {
+            eraPropio = true;
+        }
+        else
+        {
+            nuevosPropios.append(productosPropios[i]);
+        }
+    }
+    productosPropios = std::move(nuevosPropios);
+
+    if (eraPropio)
+    {
+        delete prod;
+    }
+
     return true;
 }
 
 bool SistemaPanaderia::eliminarReceta(const std::string& sku)
 {
-    return catalogoRecetas.remove(sku);
+    Receta** ptrEncontrado = catalogoRecetas.search(sku);
+    if (ptrEncontrado == nullptr)
+    {
+        return false;
+    }
+
+    Receta* rec = *ptrEncontrado;
+    if (!catalogoRecetas.remove(sku))
+    {
+        return false;
+    }
+
+    bool eraPropia = false;
+    Designar::DynArray<Receta*> nuevasPropias;
+    for (size_t i = 0; i < recetasPropias.size(); ++i)
+    {
+        if (recetasPropias[i] == rec)
+        {
+            eraPropia = true;
+        }
+        else
+        {
+            nuevasPropias.append(recetasPropias[i]);
+        }
+    }
+    recetasPropias = std::move(nuevasPropias);
+
+    if (eraPropia)
+    {
+        delete rec;
+    }
+
+    return true;
 }
 
 bool SistemaPanaderia::procesarPedidoProduccion(const std::string& sku,
@@ -776,6 +841,12 @@ bool SistemaPanaderia::procesarPedidoProduccion(const std::string& sku,
                                               const fecha& fechaHoy,
                                               Designar::DynArray<ElementoReceta>& insumosConsolidados)
 {
+    if (!std::isfinite(cantidadSolicitadaKg) || cantidadSolicitadaKg <= 0.0)
+    {
+        std::cerr << "[!] Error: La cantidad solicitada debe ser mayor que cero.\n";
+        return false;
+    }
+
     // 1. Búsqueda en O(1) sobre la Tabla Hash
     Receta** ptrReceta = catalogoRecetas.search(sku);
     if (ptrReceta == nullptr || *ptrReceta == nullptr)
@@ -1654,6 +1725,10 @@ fecha obtenerFechaActual()
 {
     std::time_t t = std::time(nullptr);
     std::tm* ahora = std::localtime(&t);
+    if (ahora == nullptr)
+    {
+        return {1, 1, 2026};
+    }
 
     return {
         ahora->tm_mday,         // Día del mes (1-31)

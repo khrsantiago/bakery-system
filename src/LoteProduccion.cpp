@@ -6,6 +6,11 @@ LoteProduccion::LoteProduccion()
 LoteProduccion::LoteProduccion(std::string codLote, std::string sku, double cantidad, fecha fElab)
     : codigoLote(codLote), codigoSKU(sku), cantidadPlanificada(cantidad), fechaElaboracion(fElab) {}
 
+LoteProduccion::~LoteProduccion()
+{
+    historialEventos.clear();
+}
+
 void LoteProduccion::registrarEvento(const std::string& etapa, const std::string& desc,
                                      const std::string& resp, const fecha& f)
 {

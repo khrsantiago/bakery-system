@@ -1,132 +1,394 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
+#include <cassert>
+#include <cmath>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
-#include "SistemaPanaderia.hpp"
+#include <limits>
+#include <string>
+
+#include "BenchmarkOrdenamiento.hpp"
 #include "KardexInventario.hpp"
 #include "OrdenamientoProduccion.hpp"
-#include "BenchmarkOrdenamiento.hpp"
+#include "SistemaPanaderia.hpp"
 
-int main()
+namespace
 {
-    std::cout << "==================================================\n";
-    std::cout << "   PRUEBA DE EXPLOSION DE RECETA Y MATERIAS PRIMAS\n";
-    std::cout << "==================================================\n\n";
+    bool casiIgual(double a, double b, double eps = 1e-6)
+    {
+        return std::fabs(a - b) < eps;
+    }
 
-    // 1. Instanciación del Producto Panadería Principal (Pan de Jamón Tradicional)
-    fecha fechaVenc = {15, 11, 2026};
-    ProductoPanaderia panDeJamon(
-        "PAN-JAM-001",              // SKU
-        "Pan de Jamon Tradicional", // Nombre adaptado a la panadería venezolana
-        TipoMasaBase::DULCE_SOBADA, // Masa Dulce Sobada
-        55.0,                       // % Hidratación
-        180,                        // Tiempo Fermentación (min)
-        30.0,                       // Temp Fermentación (°C)
-        35,                         // Tiempo Horneado (min)
-        180,                        // Temp Horneado (°C)
-        0.90,                       // Rendimiento de Masa (90%)
-        50,                         // Stock Actual
-        10,                         // Stock Mínimo
-        fechaVenc,                  // Fecha de Vencimiento
-        12.50                       // Costo Unitario
+    bool estaOrdenadoSegunCriterio(const Designar::DynArray<Bakery::TareaProduccion>& tareas,
+                                   Bakery::CriterioOrdenamiento criterio)
+    {
+        for (Designar::nat_t i = 1; i < tareas.size(); ++i)
+        {
+            switch (criterio)
+            {
+                case Bakery::CriterioOrdenamiento::HORA_ENTREGA:
+                    if (Bakery::CompararPorHoraEntrega()(tareas[i], tareas[i - 1]))
+                    {
+                        return false;
+                    }
+                    break;
+                case Bakery::CriterioOrdenamiento::TIEMPO_PROCESO:
+                    if (Bakery::CompararPorTiempoProceso()(tareas[i], tareas[i - 1]))
+                    {
+                        return false;
+                    }
+                    break;
+                case Bakery::CriterioOrdenamiento::PRIORIDAD:
+                    if (Bakery::CompararPorPrioridad()(tareas[i], tareas[i - 1]))
+                    {
+                        return false;
+                    }
+                    break;
+            }
+        }
+        return true;
+    }
+} // namespace
+
+// ============================================================================
+// 1. ÓRDENES DE PRODUCCIÓN: TareaProduccion bajo los 3 criterios de negocio
+// ============================================================================
+void probarOrdenesProduccion()
+{
+    using namespace Bakery;
+
+    // Casos borde: listas de tamaño 0 y 1
+    Designar::DynArray<TareaProduccion> vacia;
+    ordenarPlanificacion(vacia, AlgoritmoOrdenamiento::INSERTION_SORT, CriterioOrdenamiento::HORA_ENTREGA);
+    ordenarPlanificacion(vacia, AlgoritmoOrdenamiento::MERGE_SORT, CriterioOrdenamiento::TIEMPO_PROCESO);
+    ordenarPlanificacion(vacia, AlgoritmoOrdenamiento::QUICK_SORT, CriterioOrdenamiento::PRIORIDAD);
+    assert(vacia.is_empty());
+
+    Designar::DynArray<TareaProduccion> unitaria;
+    unitaria.append(TareaProduccion("ORD-U", "PAN-CAN-001", 480, 90, "Solera", 2));
+    assert(unitaria[0].getHoraEntregaFormateada() == "08:00");
+    ordenarPlanificacion(unitaria, AlgoritmoOrdenamiento::QUICK_SORT, CriterioOrdenamiento::HORA_ENTREGA);
+    assert(unitaria.size() == static_cast<Designar::nat_t>(1));
+    assert(unitaria[0].getIdOrden() == "ORD-U");
+
+    // Conjunto con empates para validar criterios primarios y desempates
+    Designar::DynArray<TareaProduccion> base;
+    base.append(TareaProduccion("ORD-001", "PAN-JAM-001", 600, 180, "Rotativo", 2)); // 10:00, 180m, Prio 2
+    base.append(TareaProduccion("ORD-002", "PAN-CAN-001", 480,  90, "Solera",   3)); // 08:00,  90m, Prio 3
+    base.append(TareaProduccion("ORD-003", "PAN-CAM-001", 480, 240, "Solera",   1)); // 08:00, 240m, Prio 1
+    base.append(TareaProduccion("ORD-004", "CRO-MAN-001", 540, 240, "Rotativo", 1)); // 09:00, 240m, Prio 1
+
+    const AlgoritmoOrdenamiento algoritmos[] = {
+        AlgoritmoOrdenamiento::INSERTION_SORT,
+        AlgoritmoOrdenamiento::MERGE_SORT,
+        AlgoritmoOrdenamiento::QUICK_SORT
+    };
+
+    for (AlgoritmoOrdenamiento algo : algoritmos)
+    {
+        // Criterio 1: Hora de Entrega (ascendente, desempate por prioridad)
+        Designar::DynArray<TareaProduccion> porHora = base;
+        ordenarPlanificacion(porHora, algo, CriterioOrdenamiento::HORA_ENTREGA);
+        assert(porHora.size() == static_cast<Designar::nat_t>(4));
+        assert(estaOrdenadoSegunCriterio(porHora, CriterioOrdenamiento::HORA_ENTREGA));
+        assert(porHora[0].getIdOrden() == "ORD-003");
+        assert(porHora[1].getIdOrden() == "ORD-002");
+        assert(porHora[2].getIdOrden() == "ORD-004");
+        assert(porHora[3].getIdOrden() == "ORD-001");
+
+        // Criterio 2: Tiempo de Proceso (descendente, desempate por hora de entrega)
+        Designar::DynArray<TareaProduccion> porTiempo = base;
+        ordenarPlanificacion(porTiempo, algo, CriterioOrdenamiento::TIEMPO_PROCESO);
+        assert(porTiempo.size() == static_cast<Designar::nat_t>(4));
+        assert(estaOrdenadoSegunCriterio(porTiempo, CriterioOrdenamiento::TIEMPO_PROCESO));
+        assert(porTiempo[0].getIdOrden() == "ORD-003");
+        assert(porTiempo[1].getIdOrden() == "ORD-004");
+        assert(porTiempo[2].getIdOrden() == "ORD-001");
+        assert(porTiempo[3].getIdOrden() == "ORD-002");
+
+        // Criterio 3: Prioridad (ascendente 1 -> 3, desempate por hora de entrega)
+        Designar::DynArray<TareaProduccion> porPrio = base;
+        ordenarPlanificacion(porPrio, algo, CriterioOrdenamiento::PRIORIDAD);
+        assert(porPrio.size() == static_cast<Designar::nat_t>(4));
+        assert(estaOrdenadoSegunCriterio(porPrio, CriterioOrdenamiento::PRIORIDAD));
+        assert(porPrio[0].getIdOrden() == "ORD-003");
+        assert(porPrio[1].getIdOrden() == "ORD-004");
+        assert(porPrio[2].getIdOrden() == "ORD-001");
+        assert(porPrio[3].getIdOrden() == "ORD-002");
+    }
+
+    // Validación en escenarios completos (ALEATORIO, CASI_ORDENADO, ORDENADO, INVERSO)
+    const CriterioOrdenamiento criterios[] = {
+        CriterioOrdenamiento::HORA_ENTREGA,
+        CriterioOrdenamiento::TIEMPO_PROCESO,
+        CriterioOrdenamiento::PRIORIDAD
+    };
+    const EstadoLista estados[] = {
+        EstadoLista::ALEATORIO,
+        EstadoLista::CASI_ORDENADO,
+        EstadoLista::ORDENADO,
+        EstadoLista::INVERSO
+    };
+
+    for (CriterioOrdenamiento crit : criterios)
+    {
+        for (EstadoLista est : estados)
+        {
+            Designar::DynArray<TareaProduccion> lote = generarListaPrueba(100, est, crit);
+            assert(lote.size() == static_cast<Designar::nat_t>(100));
+
+            for (AlgoritmoOrdenamiento algo : algoritmos)
+            {
+                Designar::DynArray<TareaProduccion> copia = lote;
+                ordenarPlanificacion(copia, algo, crit);
+                assert(copia.size() == static_cast<Designar::nat_t>(100));
+                assert(estaOrdenadoSegunCriterio(copia, crit));
+            }
+        }
+    }
+
+    std::cout << "[OK] Ordenes de Produccion (3 criterios x 3 algoritmos x 4 escenarios)\n";
+}
+
+// ============================================================================
+// 2. PUNTO DE VENTA (POS): Inserción y búsqueda O(1) en HashMap
+// ============================================================================
+void probarPuntoDeVentaHashMap()
+{
+    // A. Prueba directa sobre Designar::HashMap con hashSKU (FNV-1a 64-bit)
+    Designar::HashMap<std::string, int> tablaHash(std::equal_to<std::string>(), &hashSKU);
+    assert(tablaHash.is_empty());
+
+    for (int i = 0; i < 100; ++i)
+    {
+        std::string clave = "SKU-" + std::to_string(i);
+        assert(tablaHash.insert(clave, i * 10) != nullptr);
+    }
+    assert(tablaHash.size() == static_cast<Designar::nat_t>(100));
+    assert(tablaHash.insert("SKU-42", 999) == nullptr); // Rechaza clave duplicada
+
+    assert(tablaHash.has("SKU-0"));
+    assert(tablaHash.has("SKU-99"));
+    assert(!tablaHash.has("SKU-INEXISTENTE"));
+
+    int* valor42 = tablaHash.search("SKU-42");
+    assert(valor42 != nullptr && *valor42 == 420);
+    assert(tablaHash.search("SKU-NO-EXISTE") == nullptr);
+
+    assert(tablaHash.remove("SKU-42"));
+    assert(!tablaHash.has("SKU-42"));
+    assert(tablaHash.size() == static_cast<Designar::nat_t>(99));
+
+    // B. Prueba integrada de catálogo y ventas POS en SistemaPanaderia
+    SistemaPanaderia sistema;
+
+    ProductoPanaderia panJamon(
+        "PAN-JAM-001", "Pan de Jamon Tradicional", TipoMasaBase::DULCE_SOBADA,
+        55.0, 180, 30.0, 35, 180, 0.90, 50, 10, {15, 11, 2026}, 12.50
+    );
+    ProductoPanaderia panCanilla(
+        "PAN-CAN-001", "Pan Canilla Venezolano", TipoMasaBase::CRUJIENTE_RUSTICA,
+        62.0, 90, 28.0, 22, 210, 0.88, 30, 5, {14, 11, 2026}, 1.50
     );
 
-    // 2. Creación de la Receta (El constructor asigna el producto como Nodo Raíz)
-    Receta receta(panDeJamon);
+    assert(sistema.registrarProducto(&panJamon));
+    assert(sistema.registrarProducto(&panCanilla));
+    assert(!sistema.registrarProducto(&panJamon)); // Rechaza SKU duplicado
+    assert(!sistema.registrarProducto(nullptr));   // Rechaza puntero nulo
 
-    // Obtener la raíz a partir de su SKU para comenzar a agregar componentes
-    NodoReceta* raiz = receta.buscarElemento("PAN-JAM-001");
-    if (raiz == nullptr)
+    assert(sistema.existeProducto("PAN-JAM-001"));
+    assert(!sistema.existeProducto("SKU-FANTASMA"));
+
+    ProductoPanaderia* buscado = sistema.buscarProducto("PAN-JAM-001");
+    assert(buscado != nullptr);
+    assert(buscado->getNombre() == "Pan de Jamon Tradicional");
+    assert(sistema.buscarProducto("SKU-FANTASMA") == nullptr);
+
+    // Ventas POS vinculadas a stock y Kardex AVL
+    assert(sistema.registrarVentaPOS("PAN-JAM-001", 5, {19, 11, 2026}));
+    assert(buscado->getStockActual() == 45);
+    assert(sistema.getKardex().totalMovimientos() == static_cast<size_t>(1));
+
+    // Rechazo de ventas inválidas sin alterar stock
+    assert(!sistema.registrarVentaPOS("PAN-JAM-001", 0, {19, 11, 2026}));
+    assert(!sistema.registrarVentaPOS("PAN-JAM-001", 999, {19, 11, 2026}));
+    assert(!sistema.registrarVentaPOS("SKU-FANTASMA", 1, {19, 11, 2026}));
+    assert(buscado->getStockActual() == 45);
+
+    // Eliminación O(1)
+    assert(sistema.eliminarProducto("PAN-CAN-001"));
+    assert(sistema.buscarProducto("PAN-CAN-001") == nullptr);
+    assert(!sistema.eliminarProducto("PAN-CAN-001"));
+
+    std::cout << "[OK] Punto de Venta POS y HashMap O(1)\n";
+}
+
+// ============================================================================
+// 3. EXPLOSIÓN DE RECETAS: DFS en MTreeNode con mermas y escalado
+// ============================================================================
+void probarExplosionRecetasDFS()
+{
+    // Producto con rendimiento del 80% (0.80 -> 20% de merma)
+    ProductoPanaderia producto(
+        "PROD-TEST-001", "Pan Artesanal de Prueba", TipoMasaBase::CRUJIENTE_RUSTICA,
+        65.0, 120, 28.0, 30, 200, 0.80, 10, 2, {20, 11, 2026}, 5.00
+    );
+
+    Receta receta(producto);
+    NodoReceta* raiz = receta.buscarElemento("PROD-TEST-001");
+    assert(raiz != nullptr);
+    assert(!raiz->has_parent());
+    assert(receta.buscarElemento("SKU-INEXISTENTE") == nullptr);
+
+    // Subproducto intermedio: 0.50 kg por kg de masa ajustada, con rendimiento propio del 50% (0.50)
+    receta.agregarElemento(raiz, ElementoReceta("SUB-PRE-001", 0.50, "kg", 0.50));
+    NodoReceta* nodoSub = receta.buscarElemento("SUB-PRE-001");
+    assert(nodoSub != nullptr);
+    assert(nodoSub->has_parent());
+    assert(raiz->has_children());
+
+    // Hojas del subproducto
+    receta.agregarElemento(nodoSub, ElementoReceta("MP-HAR-001", 0.60, "kg"));
+    receta.agregarElemento(nodoSub, ElementoReceta("MP-AGU-001", 0.40, "kg"));
+
+    // Hoja directa en raíz que comparte SKU "MP-HAR-001" para probar consolidación
+    receta.agregarElemento(raiz, ElementoReceta("MP-HAR-001", 0.50, "kg"));
+
+    // Prueba de escalado unitario en ElementoReceta
+    ElementoReceta elemEscala("MP-TEST", 2.0, "kg");
+    assert(casiIgual(elemEscala.getCantidadEscalada(3.5), 7.0));
+    elemEscala.escalarCantidad(1.5);
+    assert(casiIgual(elemEscala.getCantidad(), 3.0));
+
+    // Explosión DFS para 8.0 kg finales:
+    // - Raíz (rend. 0.80): 8.0 / 0.80 = 10.0 kg requeridos
+    // - SUB-PRE-001 (0.50 * 10.0 = 5.0 kg; rend. 0.50 -> 5.0 / 0.50 = 10.0 kg):
+    //     * MP-HAR-001 = 10.0 * 0.60 = 6.0 kg
+    //     * MP-AGU-001 = 10.0 * 0.40 = 4.0 kg
+    // - MP-HAR-001 directo en raíz = 10.0 * 0.50 = 5.0 kg
+    // - Total consolidado: MP-HAR-001 = 11.0 kg, MP-AGU-001 = 4.0 kg
+    Designar::DynArray<ElementoReceta> insumos;
+    receta.calcularMateriasPrimas(8.0, insumos);
+
+    assert(insumos.size() == static_cast<Designar::nat_t>(2));
+
+    double totalHarina = 0.0;
+    double totalAgua = 0.0;
+    for (Designar::nat_t i = 0; i < insumos.size(); ++i)
     {
-        std::cerr << "[ERROR] No se pudo localizar la raíz de la receta.\n";
-        return 1;
+        if (insumos[i].getCodigoSKU() == "MP-HAR-001")
+        {
+            totalHarina = insumos[i].getCantidad();
+        }
+        else if (insumos[i].getCodigoSKU() == "MP-AGU-001")
+        {
+            totalAgua = insumos[i].getCantidad();
+        }
     }
 
-    std::cout << "[+] Receta creada con exito para: " << panDeJamon.getNombre() << "\n\n";
+    assert(casiIgual(totalHarina, 11.0));
+    assert(casiIgual(totalAgua, 4.0));
 
-    // 3. Construcción del Árbol de la Receta (Subproductos/Rellenos e Ingredientes)
+    std::cout << "[OK] Explosion de Recetas DFS en MTreeNode (mermas y escalado)\n";
+}
 
-    // A. Agregar Subproducto Intermedio: El Relleno del Pan de Jamón (0.45 kg por kg de pan)
-    receta.agregarElemento(raiz, ElementoReceta("SUB-REL-001", 0.45, "kg"));
+// ============================================================================
+// 4. TRAZABILIDAD: Inserción y recorrido cronológico en SLList
+// ============================================================================
+void probarTrazabilidadSLList()
+{
+    // A. Prueba directa de operaciones en Designar::SLList
+    Designar::SLList<int> lista;
+    assert(lista.is_empty());
+    assert(lista.size() == static_cast<Designar::nat_t>(0));
 
-    // B. Buscar el nodo del Relleno para insertarle sus componentes específicos (Hojas)
-    NodoReceta* nodoRelleno = receta.buscarElemento("SUB-REL-001");
-    if (nodoRelleno != nullptr)
+    lista.append(10);
+    lista.append(20);
+    lista.append(30);
+    lista.insert(5);
+
+    assert(!lista.is_empty());
+    assert(lista.size() == static_cast<Designar::nat_t>(4));
+    assert(lista.get_first() == 5);
+    assert(lista.get_last() == 30);
+
+    const int esperados[] = {5, 10, 20, 30};
+    int idx = 0;
+    for (int valor : lista)
     {
-        // Ingredientes típicos del relleno del pan de jamón venezolano:
-        receta.agregarElemento(nodoRelleno, ElementoReceta("MP-JAM-001", 0.70, "kg")); // Jamón Ahumado
-        receta.agregarElemento(nodoRelleno, ElementoReceta("MP-TOC-001", 0.15, "kg")); // Tocinetas
-        receta.agregarElemento(nodoRelleno, ElementoReceta("MP-PAS-001", 0.10, "kg")); // Pasitas
-        receta.agregarElemento(nodoRelleno, ElementoReceta("MP-ACE-001", 0.05, "kg")); // Aceitunas Rellenas
+        assert(valor == esperados[idx++]);
     }
+    assert(idx == 4);
 
-    // C. Agregar los ingredientes directos a la masa del Pan de Jamón (Nodo Raíz):
-    receta.agregarElemento(raiz, ElementoReceta("MP-HAR-001", 0.55, "kg")); // Harina Panadera
-    receta.agregarElemento(raiz, ElementoReceta("MP-MAR-001", 0.06, "kg")); // Margarina con sal
-    receta.agregarElemento(raiz, ElementoReceta("MP-AZU-001", 0.05, "kg")); // Azúcar Blanquilla
-    receta.agregarElemento(raiz, ElementoReceta("MP-AGU-001", 0.20, "kg")); // Agua fría o Leche
-    receta.agregarElemento(raiz, ElementoReceta("MP-LEV-001", 0.02, "kg")); // Levadura Fresca
-    receta.agregarElemento(raiz, ElementoReceta("MP-PAP-001", 0.05, "kg")); // Papelón (melao)
+    // B. Prueba de trazabilidad cronológica en LoteProduccion
+    LoteProduccion lote("LOT-20261106-001", "PAN-JAM-001", 10.0, {6, 11, 2026});
+    assert(lote.getNumeroEventos() == static_cast<size_t>(0));
 
-    std::cout << "[+] Arbol jerárquico ensamblado correctamente con subproductos e insumos.\n\n";
+    lote.registrarEvento("Pesaje", "Pesaje de harina e insumos", "Juan Rincon", {6, 11, 2026});
+    lote.registrarEvento("Amasado", "Amasado de 12 min", "Juan Rincon", {6, 11, 2026});
+    lote.registrarEvento("Fermentacion", "Camara a 30C por 180 min", "Luis Acevedo", {7, 11, 2026});
+    lote.registrarEvento("Horneado", "Horno a 180C por 35 min", "Khristopher Santiago", {7, 11, 2026});
 
-    // 4. Ejecución del Algoritmo de Explosión de Receta (DFS)
-    double ordenProduccion = 10.0; // Se solicitan 10 kg de Pan de Jamón
-    Designar::DynArray<ElementoReceta> insumosTotales;
+    assert(lote.getNumeroEventos() == static_cast<size_t>(4));
 
-    std::cout << "--> Ejecutando explosión de receta para un lote de " 
-              << ordenProduccion << " kg...\n\n";
+    const std::string etapasEsperadas[] = {"Pesaje", "Amasado", "Fermentacion", "Horneado"};
+    const Designar::SLList<EventoTrazabilidad>& eventos = lote.getEventos();
+    assert(eventos.get_first().etapa == "Pesaje");
+    assert(eventos.get_last().etapa == "Horneado");
 
-    receta.calcularMateriasPrimas(ordenProduccion, insumosTotales);
-
-    // 5. Despliegue de los Resultados Acumulados
-    std::cout << "==================================================\n";
-    std::cout << "       REPORTE FINAL DE MATERIAS PRIMAS          \n";
-    std::cout << "==================================================\n";
-
-    for (size_t i = 0; i < insumosTotales.size(); ++i)
+    size_t pos = 0;
+    fecha fechaAnterior{0, 0, 0};
+    for (const EventoTrazabilidad& ev : eventos)
     {
-        std::cout << " Insumo [" << (i + 1) << "]: ";
-        insumosTotales[i].mostrarInfo();
-        std::cout << "\n";
+        assert(ev.etapa == etapasEsperadas[pos]);
+        assert(!(ev.fechaEvento < fechaAnterior));
+        fechaAnterior = ev.fechaEvento;
+        ++pos;
     }
+    assert(pos == static_cast<size_t>(4));
 
-    std::cout << "==================================================\n";
-    std::cout << " Total de tipos de insumos elementales: " << insumosTotales.size() << "\n";
-    std::cout << "==================================================\n\n";
+    std::cout << "[OK] Trazabilidad cronologica en SLList\n";
+}
 
-    // 6. Prueba de Trazabilidad de Lotes (Designar::SLList)
-    std::cout << "==================================================\n";
-    std::cout << "      PRUEBA DE TRAZABILIDAD POR LOTE (SLList)    \n";
-    std::cout << "==================================================\n\n";
+// ============================================================================
+// 5. CONTROL DE VENCIMIENTOS (FEFO): Extracción del mínimo en DynHeap
+// ============================================================================
+void probarControlVencimientosFEFO()
+{
+    // A. Prueba directa sobre Designar::DynHeap (Min-Heap)
+    Designar::DynHeap<int> minHeap;
+    assert(minHeap.is_empty());
 
-    LoteProduccion lote1("LOT-20261106-001", panDeJamon.getSKU(), ordenProduccion, {6, 11, 2026});
+    minHeap.insert(40);
+    minHeap.insert(10);
+    minHeap.insert(30);
+    minHeap.insert(5);
+    minHeap.insert(20);
 
-    lote1.registrarEvento("Pesaje", "Pesaje exacto de harina, liquidos y relleno", "Juan Rincon", {6, 11, 2026});
-    lote1.registrarEvento("Amasado", "Amasado durante 12 min hasta desarrollar gluten", "Juan Rincon", {6, 11, 2026});
-    lote1.registrarEvento("Armado y Sobado", "Laminado e incorporacion de jamon, tocineta y pasas", "Khristopher Santiago", {6, 11, 2026});
-    lote1.registrarEvento("Fermentacion Final", "Camara a 30C durante 180 min", "Luis Acevedo", {6, 11, 2026});
-    lote1.registrarEvento("Horneado", "Horneado a 180C durante 35 min", "Juan Rincon", {6, 11, 2026});
-    lote1.registrarEvento("Control de Calidad", "Inspeccion de corteza, peso y empaque", "Khristopher Santiago", {6, 11, 2026});
+    assert(minHeap.size() == static_cast<Designar::nat_t>(5));
+    assert(minHeap.top() == 5);
 
-    lote1.mostrarHistorialTrazabilidad();
+    const int ordenMin[] = {5, 10, 20, 30, 40};
+    for (int esperado : ordenMin)
+    {
+        assert(minHeap.get() == esperado);
+    }
+    assert(minHeap.is_empty());
 
-    // 7. Prueba de Gestión de Perecederos (Designar::DynHeap / Min-Heap)
-    std::cout << "==================================================\n";
-    std::cout << "  PRUEBA DE GESTION FEFO DE PERECEDEROS (Min-Heap)\n";
-    std::cout << "==================================================\n\n";
-
+    // B. Prueba de política FEFO en GestionPerecederos
     GestionPerecederos almacen;
+    assert(!almacen.tienePerecederos());
+    assert(almacen.totalPerecederos() == static_cast<size_t>(0));
 
-    // Se ingresan insumos con fechas de vencimiento desordenadas
-    ProductoPanaderia levadura("MP-LEV-001", "Levadura Fresca en Pasta", TipoMasaBase::BLANDA_ENRIQUECIDA,
+    ProductoPanaderia levadura("MP-LEV-001", "Levadura Fresca", TipoMasaBase::BLANDA_ENRIQUECIDA,
                                0, 0, 0, 0, 0, 1.0, 20, 5, {12, 11, 2026}, 1.20);
-
-    ProductoPanaderia jamon("MP-JAM-001", "Jamon Ahumado Especial", TipoMasaBase::BLANDA_ENRIQUECIDA,
+    ProductoPanaderia jamon("MP-JAM-001", "Jamon Ahumado", TipoMasaBase::BLANDA_ENRIQUECIDA,
                             0, 0, 0, 0, 0, 1.0, 50, 10, {20, 11, 2026}, 8.50);
-
-    ProductoPanaderia leche("MP-LEC-001", "Leche Pasteurizada Completa", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                            0, 0, 0, 0, 0, 1.0, 30, 5, {8, 11, 2026}, 1.80); // Esta vence primero!
-
+    ProductoPanaderia leche("MP-LEC-001", "Leche Completa", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                            0, 0, 0, 0, 0, 1.0, 30, 5, {8, 11, 2026}, 1.80);
     ProductoPanaderia margarina("MP-MAR-001", "Margarina con Sal", TipoMasaBase::BLANDA_ENRIQUECIDA,
                                 0, 0, 0, 0, 0, 1.0, 40, 10, {25, 12, 2026}, 3.00);
 
@@ -135,109 +397,61 @@ int main()
     almacen.registrarPerecedero(leche);
     almacen.registrarPerecedero(margarina);
 
-    std::cout << "[+] Insumos registrados en el Min-Heap: " << almacen.totalPerecederos() << "\n";
-    std::cout << "[+] Proximo a vencer en el top(): " 
-              << almacen.consultarProximoAVencer().getNombre() << " (Vence: "
-              << almacen.consultarProximoAVencer().getFechaVencimiento().dia << "/"
-              << almacen.consultarProximoAVencer().getFechaVencimiento().mes << "/"
-              << almacen.consultarProximoAVencer().getFechaVencimiento().anio << ")\n\n";
+    assert(almacen.tienePerecederos());
+    assert(almacen.totalPerecederos() == static_cast<size_t>(4));
+    assert(almacen.consultarProximoAVencer().getSKU() == "MP-LEC-001");
+    assert(almacen.totalPerecederos() == static_cast<size_t>(4));
 
-    std::cout << "--> Despachando insumos segun vencimiento (orden FEFO):\n";
-    int ordenDespacho = 1;
-    while (almacen.tienePerecederos())
+    const std::string skusFEFO[] = {"MP-LEC-001", "MP-LEV-001", "MP-JAM-001", "MP-MAR-001"};
+    for (const std::string& skuEsperado : skusFEFO)
     {
         ProductoPanaderia despachado = almacen.despacharProximoAVencer();
-        fecha f = despachado.getFechaVencimiento();
-        std::cout << "  " << ordenDespacho++ << ". [" << f.dia << "/" << f.mes << "/" << f.anio << "] "
-                  << despachado.getNombre() << " (SKU: " << despachado.getSKU() << ")\n";
+        assert(despachado.getSKU() == skuEsperado);
     }
-    std::cout << "==================================================\n\n";
 
-    // 8. Prueba de Tabla Hash por SKU y Flujo Completo POS -> Cocina (Semana 12)
-    std::cout << "==================================================\n";
-    std::cout << "  PRUEBA DE TABLA HASH SKU Y FLUJO POS (Semana 12)\n";
-    std::cout << "==================================================\n\n";
+    assert(!almacen.tienePerecederos());
+    assert(almacen.totalPerecederos() == static_cast<size_t>(0));
 
-    SistemaPanaderia sistema;
+    std::cout << "[OK] Control de Vencimientos FEFO en DynHeap (Min-Heap)\n";
+}
 
-    ProductoPanaderia panCanilla(
-        "PAN-CAN-001",
-        "Pan Canilla Venezolano",
-        TipoMasaBase::CRUJIENTE_RUSTICA,
-        62.0, 90, 28.0, 22, 210, 0.88,
-        120, 30, {14, 11, 2026}, 1.50
+// ============================================================================
+// 6. KARDEX DE INVENTARIO (Árbol AVL) - Integración existente
+// ============================================================================
+void probarKardexAVL()
+{
+    ProductoPanaderia panDeJamon(
+        "PAN-JAM-001", "Pan de Jamon Tradicional", TipoMasaBase::DULCE_SOBADA,
+        55.0, 180, 30.0, 35, 180, 0.90, 50, 10, {15, 11, 2026}, 12.50
     );
 
-    Receta recetaCanilla(panCanilla);
-    NodoReceta* raizCanilla = recetaCanilla.buscarElemento("PAN-CAN-001");
-    if (raizCanilla != nullptr)
-    {
-        recetaCanilla.agregarElemento(raizCanilla, ElementoReceta("SUB-PRE-001", 0.30, "kg"));
-        NodoReceta* nodoPref = recetaCanilla.buscarElemento("SUB-PRE-001");
-        if (nodoPref != nullptr)
-        {
-            recetaCanilla.agregarElemento(nodoPref, ElementoReceta("MP-HAR-001", 0.60, "kg"));
-            recetaCanilla.agregarElemento(nodoPref, ElementoReceta("MP-AGU-001", 0.38, "kg"));
-            recetaCanilla.agregarElemento(nodoPref, ElementoReceta("MP-LEV-001", 0.02, "kg"));
-        }
-        recetaCanilla.agregarElemento(raizCanilla, ElementoReceta("MP-HAR-001", 0.45, "kg"));
-        recetaCanilla.agregarElemento(raizCanilla, ElementoReceta("MP-AGU-001", 0.20, "kg"));
-        recetaCanilla.agregarElemento(raizCanilla, ElementoReceta("MP-SAL-001", 0.02, "kg"));
-        recetaCanilla.agregarElemento(raizCanilla, ElementoReceta("MP-MAN-001", 0.03, "kg"));
-    }
+    Receta receta(panDeJamon);
+    NodoReceta* raiz = receta.buscarElemento("PAN-JAM-001");
+    assert(raiz != nullptr);
 
-    bool regProd1 = sistema.registrarProducto(&panDeJamon);
-    bool regRec1  = sistema.registrarReceta(&receta);
-    bool regProd2 = sistema.registrarProducto(&panCanilla);
-    bool regRec2  = sistema.registrarReceta(&recetaCanilla);
+    receta.agregarElemento(raiz, ElementoReceta("SUB-REL-001", 0.45, "kg"));
+    NodoReceta* nodoRelleno = receta.buscarElemento("SUB-REL-001");
+    assert(nodoRelleno != nullptr);
 
-    std::cout << "[+] Registro en Tabla Hash (esperado true): "
-              << (regProd1 && regRec1 && regProd2 && regRec2 ? "OK" : "FALLO") << "\n";
+    receta.agregarElemento(nodoRelleno, ElementoReceta("MP-JAM-001", 0.70, "kg"));
+    receta.agregarElemento(nodoRelleno, ElementoReceta("MP-TOC-001", 0.15, "kg"));
+    receta.agregarElemento(nodoRelleno, ElementoReceta("MP-PAS-001", 0.10, "kg"));
+    receta.agregarElemento(nodoRelleno, ElementoReceta("MP-ACE-001", 0.05, "kg"));
 
-    bool regDuplicado = sistema.registrarProducto(&panDeJamon);
-    std::cout << "[+] Rechazo de SKU duplicado (esperado false): "
-              << (!regDuplicado ? "OK" : "FALLO") << "\n";
+    receta.agregarElemento(raiz, ElementoReceta("MP-HAR-001", 0.55, "kg"));
+    receta.agregarElemento(raiz, ElementoReceta("MP-MAR-001", 0.06, "kg"));
+    receta.agregarElemento(raiz, ElementoReceta("MP-AZU-001", 0.05, "kg"));
+    receta.agregarElemento(raiz, ElementoReceta("MP-AGU-001", 0.20, "kg"));
+    receta.agregarElemento(raiz, ElementoReceta("MP-LEV-001", 0.02, "kg"));
+    receta.agregarElemento(raiz, ElementoReceta("MP-PAP-001", 0.05, "kg"));
 
-    ProductoPanaderia* encontrado = sistema.buscarProducto("PAN-JAM-001");
-    if (encontrado != nullptr)
-    {
-        std::cout << "[+] Busqueda O(1) exitosa: " << encontrado->getNombre()
-                  << " (SKU: " << encontrado->getSKU() << ")\n";
-    }
-    else
-    {
-        std::cerr << "[ERROR] No se encontro PAN-JAM-001 en la Tabla Hash.\n";
-        return 1;
-    }
-
-    ProductoPanaderia* noEncontrado = sistema.buscarProducto("SKU-NO-EXISTE");
-    std::cout << "[+] Busqueda O(1) de SKU inexistente (esperado nullptr): "
-              << (noEncontrado == nullptr ? "OK" : "FALLO") << "\n";
-
-    std::cout << "\n--> Ejecutando flujo acoplado Hash O(1) -> Explosion DFS O(n) para PAN-CAN-001:\n";
-    sistema.generarReporteCocina("PAN-CAN-001", 10.0);
-
-    bool eliminado = sistema.eliminarProducto("PAN-CAN-001");
-    bool yaNoEsta = (sistema.buscarProducto("PAN-CAN-001") == nullptr);
-    std::cout << "[+] Eliminacion O(1) de PAN-CAN-001: "
-              << (eliminado && yaNoEsta ? "OK" : "FALLO") << "\n";
-    std::cout << "==================================================\n\n";
-
-    // 9. Prueba de Kardex de Inventario con Árbol AVL (Semana 13)
-    std::cout << "==================================================\n";
-    std::cout << "  PRUEBA DE KARDEX DE INVENTARIO (ARBOL AVL)\n";
-    std::cout << "==================================================\n\n";
+    Designar::DynArray<ElementoReceta> insumosTotales;
+    receta.calcularMateriasPrimas(10.0, insumosTotales);
+    assert(insumosTotales.size() == static_cast<Designar::nat_t>(10));
 
     KardexInventario kardex;
-    bool inicioVacio = kardex.estaVacio();
-    std::cout << "[+] Kardex inicialmente vacio: "
-              << (inicioVacio ? "OK" : "FALLO") << "\n";
-    if (!inicioVacio)
-    {
-        return 1;
-    }
+    assert(kardex.estaVacio());
 
-    // Inserciones en fechas desordenadas para ejercitar rotaciones del Árbol AVL
     kardex.registrarMovimiento({20, 11, 2026}, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA,
                                100.0, "Compra de harina panadera - Molino Los Andes");
     kardex.registrarMovimiento({1, 11, 2026}, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA,
@@ -251,331 +465,114 @@ int main()
     kardex.registrarMovimiento({28, 11, 2026}, "MP-AZU-001", TipoMovimiento::ENTRADA_COMPRA,
                                40.0, "Reposicion de azucar blanquilla");
 
-    // Conexión directa DFS -> Kardex usando la función adaptadora generarMovimientosEgreso()
     Designar::DynArray<MovimientoKardex> egresosDFS =
         generarMovimientosEgreso(insumosTotales, panDeJamon.getSKU(), {12, 11, 2026});
     kardex.registrarMovimientos(egresosDFS);
 
-    size_t totalEsperado = static_cast<size_t>(6) + static_cast<size_t>(egresosDFS.size());
-    bool totalCorrecto = (kardex.totalMovimientos() == totalEsperado);
-    std::cout << "[+] Total movimientos registrados (6 manuales + " << egresosDFS.size()
-              << " DFS = " << totalEsperado << "): "
-              << (totalCorrecto ? "OK" : "FALLO") << "\n";
-    if (!totalCorrecto)
-    {
-        return 1;
-    }
+    assert(kardex.totalMovimientos() == static_cast<size_t>(6) + static_cast<size_t>(egresosDFS.size()));
+    assert(kardex.verificarBalanceoAVL());
 
-    bool avlBalanceado = kardex.verificarBalanceoAVL();
-    std::cout << "[+] Invariante de balanceo AVLTree::verify(): "
-              << (avlBalanceado ? "OK" : "FALLO") << "\n";
-    if (!avlBalanceado)
-    {
-        return 1;
-    }
-
-    // Consulta por rango [5/11/2026, 15/11/2026]
     Designar::DynArray<MovimientoKardex> rangoFechas =
         kardex.consultarPorRangoFechas({5, 11, 2026}, {15, 11, 2026});
-    size_t esperadoEnRango = static_cast<size_t>(3) + static_cast<size_t>(egresosDFS.size());
-    bool ordenCronologicoOk = true;
-    for (size_t i = 1; i < rangoFechas.size(); ++i)
+    assert(rangoFechas.size() == static_cast<Designar::nat_t>(3) + egresosDFS.size());
+    for (Designar::nat_t i = 1; i < rangoFechas.size(); ++i)
     {
-        if (rangoFechas[i].fechaTransaccion < rangoFechas[i - 1].fechaTransaccion)
-        {
-            ordenCronologicoOk = false;
-            break;
-        }
-    }
-    bool rangoOk = (rangoFechas.size() == esperadoEnRango) && ordenCronologicoOk;
-    std::cout << "[+] Consulta in-order acotada [5/11 - 15/11] (" << esperadoEnRango
-              << " movimientos ordenados): "
-              << (rangoOk ? "OK" : "FALLO") << "\n";
-    if (!rangoOk)
-    {
-        return 1;
+        assert(!(rangoFechas[i].fechaTransaccion < rangoFechas[i - 1].fechaTransaccion));
     }
 
-    // Consulta filtrada por SKU en rango [1/11/2026, 15/11/2026]
     Designar::DynArray<MovimientoKardex> harinaEnRango =
         kardex.consultarPorRangoYSKU({1, 11, 2026}, {15, 11, 2026}, "MP-HAR-001");
-    bool filtroSkuOk = (harinaEnRango.size() == static_cast<size_t>(3));
-    std::cout << "[+] Consulta por rango y SKU MP-HAR-001 [1/11 - 15/11] (3 movs): "
-              << (filtroSkuOk ? "OK" : "FALLO") << "\n";
-    if (!filtroSkuOk)
-    {
-        return 1;
-    }
+    assert(harinaEnRango.size() == static_cast<Designar::nat_t>(3));
 
-    // Consulta filtrada por tipo ENTRADA_COMPRA en rango [1/11/2026, 20/11/2026]
     Designar::DynArray<MovimientoKardex> entradasEnRango =
         kardex.consultarPorRangoYTipo({1, 11, 2026}, {20, 11, 2026}, TipoMovimiento::ENTRADA_COMPRA);
-    bool filtroTipoOk = (entradasEnRango.size() == static_cast<size_t>(3));
-    std::cout << "[+] Consulta por rango y tipo ENTRADA_COMPRA [1/11 - 20/11] (3 movs): "
-              << (filtroTipoOk ? "OK" : "FALLO") << "\n";
-    if (!filtroTipoOk)
-    {
-        return 1;
-    }
+    assert(entradasEnRango.size() == static_cast<Designar::nat_t>(3));
 
-    // Caso borde: rango invertido
     Designar::DynArray<MovimientoKardex> rangoInvertido =
         kardex.consultarPorRangoFechas({20, 11, 2026}, {5, 11, 2026});
-    bool rangoInvertidoOk = rangoInvertido.is_empty();
-    std::cout << "[+] Caso borde rango invertido [20/11 - 5/11] vacio: "
-              << (rangoInvertidoOk ? "OK" : "FALLO") << "\n\n";
-    if (!rangoInvertidoOk)
-    {
-        return 1;
-    }
+    assert(rangoInvertido.is_empty());
 
-    kardex.mostrarMovimientosPorRango({5, 11, 2026}, {15, 11, 2026});
-    kardex.mostrarHistorialCompleto();
+    std::cout << "[OK] Kardex de Inventario en AVLTree (balanceo y consultas por rango)\n";
+}
 
-    // 10. Prueba de Unificación, Nombres por SKU O(1), POS y Persistencia JSON
-    std::cout << "==================================================\n";
-    std::cout << "  PRUEBA DE UNIFICACION, POS Y PERSISTENCIA JSON\n";
-    std::cout << "==================================================\n\n";
-
+// ============================================================================
+// 7. PERSISTENCIA JSON Y UNIFICACIÓN DEL SISTEMA - Integración existente
+// ============================================================================
+void probarPersistenciaJSON()
+{
     SistemaPanaderia sistemaUnificado;
     sistemaUnificado.cargarDatosPorDefecto();
 
-    bool listaOk = (sistemaUnificado.obtenerListaProductos().size() == static_cast<size_t>(3));
-    std::cout << "[+] Lista indexable de productos (3 esperados): "
-              << (listaOk ? "OK" : "FALLO") << "\n";
-    if (!listaOk)
-    {
-        return 1;
-    }
+    assert(sistemaUnificado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+    assert(sistemaUnificado.obtenerNombreSKU("PAN-JAM-001") == "Pan de Jamon Tradicional");
+    assert(sistemaUnificado.obtenerNombreSKU("SUB-REL-001") == "Relleno Pan de Jamon");
+    assert(sistemaUnificado.obtenerNombreSKU("MP-HAR-001") == "Harina Panadera");
 
-    bool nombresOk =
-        (sistemaUnificado.obtenerNombreSKU("PAN-JAM-001") == "Pan de Jamon Tradicional") &&
-        (sistemaUnificado.obtenerNombreSKU("SUB-REL-001") == "Relleno Pan de Jamon") &&
-        (sistemaUnificado.obtenerNombreSKU("MP-HAR-001") == "Harina Panadera");
-    std::cout << "[+] Resolucion O(1) SKU -> Nombre (producto/subprod/insumo): "
-              << (nombresOk ? "OK" : "FALLO") << "\n";
-    if (!nombresOk)
-    {
-        return 1;
-    }
-
-    bool validacionSkuOk =
-        sistemaUnificado.existeProducto("PAN-JAM-001") &&
-        !sistemaUnificado.existeProducto("SKU-INEXISTENTE");
-    std::cout << "[+] Validacion temprana de SKU existente/inexistente: "
-              << (validacionSkuOk ? "OK" : "FALLO") << "\n";
-    if (!validacionSkuOk)
-    {
-        return 1;
-    }
-
-    bool ventaOk = sistemaUnificado.registrarVentaPOS("PAN-JAM-001", 5, {19, 11, 2026});
-    bool ventaExcesoRechazada = !sistemaUnificado.registrarVentaPOS("PAN-JAM-001", 999, {19, 11, 2026});
-    ProductoPanaderia* prodVendido = sistemaUnificado.buscarProducto("PAN-JAM-001");
-    bool posIntegradoOk =
-        ventaOk &&
-        ventaExcesoRechazada &&
-        (prodVendido != nullptr) &&
-        (prodVendido->getStockActual() == 45) &&
-        (sistemaUnificado.getKardex().totalMovimientos() == static_cast<size_t>(5));
-    std::cout << "[+] Venta POS vinculada a stock (50->45) y Kardex AVL (4->5): "
-              << (posIntegradoOk ? "OK" : "FALLO") << "\n";
-    if (!posIntegradoOk)
-    {
-        return 1;
-    }
+    assert(sistemaUnificado.registrarVentaPOS("PAN-JAM-001", 5, {19, 11, 2026}));
+    assert(!sistemaUnificado.registrarVentaPOS("PAN-JAM-001", 999, {19, 11, 2026}));
 
     const std::string rutaJsonPrueba = "build/test_bakery_data.json";
-    bool guardadoOk = sistemaUnificado.guardarDatosJSON(rutaJsonPrueba);
-    std::cout << "[+] Serializacion a JSON (" << rutaJsonPrueba << "): "
-              << (guardadoOk ? "OK" : "FALLO") << "\n";
-    if (!guardadoOk)
-    {
-        return 1;
-    }
+    assert(sistemaUnificado.guardarDatosJSON(rutaJsonPrueba));
 
     SistemaPanaderia sistemaCargado;
-    bool cargadoOk = sistemaCargado.cargarDatosJSON(rutaJsonPrueba);
-    std::cout << "[+] Carga desde JSON en nueva instancia: "
-              << (cargadoOk ? "OK" : "FALLO") << "\n";
-    if (!cargadoOk)
-    {
-        std::filesystem::remove(rutaJsonPrueba);
-        return 1;
-    }
+    assert(sistemaCargado.cargarDatosJSON(rutaJsonPrueba));
+    std::filesystem::remove(rutaJsonPrueba);
 
     ProductoPanaderia* prodCargado = sistemaCargado.buscarProducto("PAN-JAM-001");
     Receta* recCargada = sistemaCargado.buscarReceta("PAN-JAM-001");
     Designar::DynArray<ElementoReceta> insumosRecCargada;
-    if (recCargada != nullptr)
-    {
-        recCargada->calcularMateriasPrimas(10.0, insumosRecCargada);
-    }
+    assert(recCargada != nullptr);
+    recCargada->calcularMateriasPrimas(10.0, insumosRecCargada);
 
-    bool persistenciaCompletaOk =
-        (sistemaCargado.obtenerListaProductos().size() == static_cast<size_t>(3)) &&
-        (prodCargado != nullptr && prodCargado->getStockActual() == 45) &&
-        (recCargada != nullptr && insumosRecCargada.size() == static_cast<size_t>(10)) &&
-        (sistemaCargado.getLotes().size() == static_cast<size_t>(1)) &&
-        (sistemaCargado.getLotes()[0].getCodigoLote() == "LOT-20261106-001") &&
-        (sistemaCargado.getLotes()[0].getNumeroEventos() == static_cast<size_t>(6)) &&
-        (sistemaCargado.totalPerecederos() == static_cast<size_t>(4)) &&
-        (sistemaCargado.consultarProximoAVencer().getSKU() == "MP-LEC-001") &&
-        (sistemaCargado.getKardex().totalMovimientos() == static_cast<size_t>(5)) &&
-        sistemaCargado.getKardex().verificarBalanceoAVL();
+    assert(sistemaCargado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+    assert(prodCargado != nullptr && prodCargado->getStockActual() == 45);
+    assert(insumosRecCargada.size() == static_cast<Designar::nat_t>(10));
+    assert(sistemaCargado.getLotes().size() == static_cast<Designar::nat_t>(1));
+    assert(sistemaCargado.getLotes()[0].getCodigoLote() == "LOT-20261106-001");
+    assert(sistemaCargado.getLotes()[0].getNumeroEventos() == static_cast<size_t>(6));
+    assert(sistemaCargado.totalPerecederos() == static_cast<size_t>(4));
+    assert(sistemaCargado.consultarProximoAVencer().getSKU() == "MP-LEC-001");
+    assert(sistemaCargado.getKardex().totalMovimientos() == static_cast<size_t>(5));
+    assert(sistemaCargado.getKardex().verificarBalanceoAVL());
 
-    std::filesystem::remove(rutaJsonPrueba);
+    std::cout << "[OK] Persistencia JSON e integridad completa del sistema\n";
+}
 
-    std::cout << "[+] Integridad total tras recarga JSON (productos, DFS, SLList, Min-Heap, AVL): "
-              << (persistenciaCompletaOk ? "OK" : "FALLO") << "\n";
-    if (!persistenciaCompletaOk)
-    {
-        return 1;
-    }
-
-    // 11. Prueba de Planificación, Algoritmos de Ordenamiento y Benchmark (Semana 4)
-    std::cout << "\n==================================================\n";
-    std::cout << "  PRUEBA DE ORDENAMIENTO Y BENCHMARK (SEMANA 4)\n";
-    std::cout << "==================================================\n\n";
-
-    // Casos borde: listas de tamano 0 y 1
-    Designar::DynArray<Bakery::TareaProduccion> listaVacia =
-        Bakery::generarListaPrueba(0, Bakery::EstadoLista::ALEATORIO, Bakery::CriterioOrdenamiento::HORA_ENTREGA);
-    Bakery::ordenarPlanificacion(listaVacia, Bakery::AlgoritmoOrdenamiento::INSERTION_SORT, Bakery::CriterioOrdenamiento::HORA_ENTREGA);
-    Bakery::ordenarPlanificacion(listaVacia, Bakery::AlgoritmoOrdenamiento::MERGE_SORT, Bakery::CriterioOrdenamiento::TIEMPO_PROCESO);
-    Bakery::ordenarPlanificacion(listaVacia, Bakery::AlgoritmoOrdenamiento::QUICK_SORT, Bakery::CriterioOrdenamiento::PRIORIDAD);
-
-    Designar::DynArray<Bakery::TareaProduccion> listaUnitaria =
-        Bakery::generarListaPrueba(1, Bakery::EstadoLista::INVERSO, Bakery::CriterioOrdenamiento::PRIORIDAD);
-    Bakery::ordenarPlanificacion(listaUnitaria, Bakery::AlgoritmoOrdenamiento::QUICK_SORT, Bakery::CriterioOrdenamiento::PRIORIDAD);
-    bool bordeOrdenOk = listaVacia.is_empty() && (listaUnitaria.size() == static_cast<Designar::nat_t>(1));
-    std::cout << "[+] Casos borde (n=0 y n=1): " << (bordeOrdenOk ? "OK" : "FALLO") << "\n";
-    if (!bordeOrdenOk)
-    {
-        return 1;
-    }
-
-    // Validacion de generadores en todos los tamanos requeridos
+// ============================================================================
+// 8. BENCHMARK EMPÍRICO DE ORDENAMIENTO - Integración existente
+// ============================================================================
+void probarBenchmarkOrdenamiento()
+{
     const int tamanosPrueba[] = {20, 50, 100, 500, 1000};
-    bool tamanosOk = true;
     for (int n : tamanosPrueba)
     {
         Designar::DynArray<Bakery::TareaProduccion> gen =
             Bakery::generarListaPrueba(n, Bakery::EstadoLista::ALEATORIO, Bakery::CriterioOrdenamiento::HORA_ENTREGA);
-        if (gen.size() != static_cast<Designar::nat_t>(n))
-        {
-            tamanosOk = false;
-            break;
-        }
-    }
-    std::cout << "[+] Generador de escenarios (n=20,50,100,500,1000 sin out_of_range): "
-              << (tamanosOk ? "OK" : "FALLO") << "\n";
-    if (!tamanosOk)
-    {
-        return 1;
+        assert(gen.size() == static_cast<Designar::nat_t>(n));
     }
 
-    auto verificarOrden = [](const Designar::DynArray<Bakery::TareaProduccion>& arr,
-                             Bakery::CriterioOrdenamiento crit) -> bool {
-        for (Designar::nat_t i = 1; i < arr.size(); ++i)
-        {
-            switch (crit)
-            {
-                case Bakery::CriterioOrdenamiento::HORA_ENTREGA:
-                    if (Bakery::CompararPorHoraEntrega()(arr[i], arr[i - 1]))
-                    {
-                        return false;
-                    }
-                    break;
-                case Bakery::CriterioOrdenamiento::TIEMPO_PROCESO:
-                    if (Bakery::CompararPorTiempoProceso()(arr[i], arr[i - 1]))
-                    {
-                        return false;
-                    }
-                    break;
-                case Bakery::CriterioOrdenamiento::PRIORIDAD:
-                    if (Bakery::CompararPorPrioridad()(arr[i], arr[i - 1]))
-                    {
-                        return false;
-                    }
-                    break;
-            }
-        }
-        return true;
-    };
-
-    const Bakery::AlgoritmoOrdenamiento algos[] = {
-        Bakery::AlgoritmoOrdenamiento::INSERTION_SORT,
-        Bakery::AlgoritmoOrdenamiento::MERGE_SORT,
-        Bakery::AlgoritmoOrdenamiento::QUICK_SORT
-    };
-    const Bakery::CriterioOrdenamiento crits[] = {
-        Bakery::CriterioOrdenamiento::HORA_ENTREGA,
-        Bakery::CriterioOrdenamiento::TIEMPO_PROCESO,
-        Bakery::CriterioOrdenamiento::PRIORIDAD
-    };
-    const Bakery::EstadoLista estados[] = {
-        Bakery::EstadoLista::ALEATORIO,
-        Bakery::EstadoLista::CASI_ORDENADO,
-        Bakery::EstadoLista::ORDENADO,
-        Bakery::EstadoLista::INVERSO
-    };
-
-    bool todosOrdenadosOk = true;
-    for (auto crit : crits)
-    {
-        for (auto est : estados)
-        {
-            Designar::DynArray<Bakery::TareaProduccion> base = Bakery::generarListaPrueba(100, est, crit);
-            for (auto algo : algos)
-            {
-                Designar::DynArray<Bakery::TareaProduccion> copia = base;
-                Bakery::ordenarPlanificacion(copia, algo, crit);
-                if (copia.size() != static_cast<Designar::nat_t>(100) || !verificarOrden(copia, crit))
-                {
-                    todosOrdenadosOk = false;
-                }
-            }
-        }
-    }
-    std::cout << "[+] Ordenamiento correcto (3 algoritmos x 3 criterios x 4 escenarios, n=100): "
-              << (todosOrdenadosOk ? "OK" : "FALLO") << "\n";
-    if (!todosOrdenadosOk)
-    {
-        return 1;
-    }
-
-    Designar::DynArray<Bakery::ResultadoBenchmark> bench100 =
-        Bakery::ejecutarBenchmarkCompleto(100, Bakery::CriterioOrdenamiento::HORA_ENTREGA, 5);
-    bool bench100Ok = (bench100.size() == static_cast<Designar::nat_t>(12));
-
-    Designar::DynArray<Bakery::ResultadoBenchmark> suite =
-        Bakery::ejecutarSuiteBenchmark(Bakery::CriterioOrdenamiento::HORA_ENTREGA, 10);
-    bool suiteOk = (suite.size() == static_cast<Designar::nat_t>(60));
-
-    auto validarMetricas = [](const Designar::DynArray<Bakery::ResultadoBenchmark>& res) -> bool {
+    auto validarMetricas = [](const Designar::DynArray<Bakery::ResultadoBenchmark>& res) {
         for (Designar::nat_t i = 0; i < res.size(); ++i)
         {
             const Bakery::ResultadoBenchmark& r = res[i];
-            if (r.repeticiones < 1 ||
-                r.tiempoMinimoUs < 0.0 ||
-                r.tiempoMinimoUs > r.tiempoPromedioUs + 1e-9 ||
-                r.tiempoPromedioUs > r.tiempoMaximoUs + 1e-9)
-            {
-                return false;
-            }
+            assert(r.repeticiones >= 1);
+            assert(r.tiempoMinimoUs >= 0.0);
+            assert(r.tiempoMinimoUs <= r.tiempoPromedioUs + 1e-9);
+            assert(r.tiempoPromedioUs <= r.tiempoMaximoUs + 1e-9);
         }
-        return true;
     };
 
-    bool statsOk = bench100Ok && suiteOk && validarMetricas(bench100) && validarMetricas(suite);
-    std::cout << "[+] Benchmark completo (12 filas) y Suite (60 filas, 0 <= min <= prom <= max): "
-              << (statsOk ? "OK" : "FALLO") << "\n\n";
-    if (!statsOk)
-    {
-        return 1;
-    }
+    Designar::DynArray<Bakery::ResultadoBenchmark> bench100 =
+        Bakery::ejecutarBenchmarkCompleto(100, Bakery::CriterioOrdenamiento::HORA_ENTREGA, 5);
+    assert(bench100.size() == static_cast<Designar::nat_t>(12));
+    validarMetricas(bench100);
 
+    Designar::DynArray<Bakery::ResultadoBenchmark> suite =
+        Bakery::ejecutarSuiteBenchmark(Bakery::CriterioOrdenamiento::HORA_ENTREGA, 10);
+    assert(suite.size() == static_cast<Designar::nat_t>(60));
+    validarMetricas(suite);
+
+    std::cout << "[OK] Motor de Benchmark (12 filas individuales y 60 filas en suite)\n\n";
     std::cout << "  Resumen empirico (Criterio: Hora de Entrega, 10 repeticiones, tiempos en us):\n";
     std::cout << "  " << std::left
               << std::setw(6) << "n"
@@ -600,7 +597,164 @@ int main()
                   << std::setw(10) << r.tiempoMaximoUs << "\n";
     }
     std::cout << "\n";
-
-    return 0;
 }
 
+// ============================================================================
+// 9. AUDITORÍA DE MEMORIA, DESTRUCTORES Y CASOS BORDE
+// ============================================================================
+void probarCasosBordeYMemoria()
+{
+    // 9.1 ProductoPanaderia: inicializacion segura, copia sin UB y stock limite
+    {
+        ProductoPanaderia porDefecto;
+        ProductoPanaderia copiaDefecto(porDefecto);
+        assert(copiaDefecto.estaVencido({1, 1, 2026}));
+
+        copiaDefecto.setStockActual(-10);
+        assert(copiaDefecto.getStockActual() == 0);
+
+        copiaDefecto.setStockActual(15);
+        copiaDefecto.reducirStock(-5);
+        copiaDefecto.reducirStock(0);
+        assert(copiaDefecto.getStockActual() == 15);
+
+        copiaDefecto.reducirStock(999);
+        assert(copiaDefecto.getStockActual() == 0);
+    }
+
+    // 9.2 Receta: padre nullptr, cantidades invalidas y destruccion repetida (~Receta)
+    {
+        ProductoPanaderia prod("PAN-EDGE-001", "Pan Borde", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                               60.0, 90, 28.0, 25, 190, 0.90, 10, 2, {20, 12, 2026}, 5.0);
+
+        for (int iter = 0; iter < 25; ++iter)
+        {
+            Receta* r = new Receta(prod);
+            NodoReceta* raiz = r->getRaiz();
+            assert(raiz != nullptr);
+
+            r->agregarElemento(nullptr, ElementoReceta("MP-NULO", 1.0, "kg"));
+            r->agregarElemento(raiz, ElementoReceta("SUB-BORDE", 0.5, "kg", 0.85));
+            NodoReceta* sub = r->buscarElemento("SUB-BORDE");
+            assert(sub != nullptr);
+            r->agregarElemento(sub, ElementoReceta("MP-HAR-001", 0.8, "kg"));
+            r->agregarElemento(sub, ElementoReceta("MP-AGU-001", 0.2, "kg"));
+            r->agregarElemento(raiz, ElementoReceta("MP-SAL-001", 0.02, "kg"));
+
+            Designar::DynArray<ElementoReceta> vacio;
+            r->calcularMateriasPrimas(0.0, vacio);
+            assert(vacio.is_empty());
+            r->calcularMateriasPrimas(-5.0, vacio);
+            assert(vacio.is_empty());
+            r->calcularMateriasPrimas(std::numeric_limits<double>::quiet_NaN(), vacio);
+            assert(vacio.is_empty());
+
+            Designar::DynArray<ElementoReceta> validos;
+            r->calcularMateriasPrimas(10.0, validos);
+            assert(validos.size() == static_cast<Designar::nat_t>(3));
+
+            delete r;
+        }
+    }
+
+    // 9.3 SistemaPanaderia: RAII, eliminacion inmediata, mezcla stack/heap y entradas invalidas
+    {
+        SistemaPanaderia sistema;
+        sistema.cargarDatosPorDefecto();
+        sistema.cargarDatosPorDefecto(); // Segunda recarga consecutiva sin fugar la primera
+        assert(sistema.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+
+        for (int i = 0; i < 20; ++i)
+        {
+            std::string sku = "TMP-SKU-" + std::to_string(i);
+            auto* p = new ProductoPanaderia(sku, "Producto Temporal", TipoMasaBase::CRUJIENTE_RUSTICA,
+                                            62.0, 60, 26.0, 20, 200, 0.90, 0, 5, {15, 12, 2026}, 2.0);
+            assert(sistema.registrarProducto(p, true));
+
+            auto* r1 = new Receta(*p);
+            r1->agregarElemento(r1->getRaiz(), ElementoReceta("MP-HAR-001", 0.7, "kg"));
+            assert(sistema.registrarReceta(r1, true));
+
+            // Reemplazo de receta con liberacion inmediata de r1
+            assert(sistema.eliminarReceta(sku));
+            auto* r2 = new Receta(*p);
+            r2->agregarElemento(r2->getRaiz(), ElementoReceta("MP-HAR-001", 0.8, "kg"));
+            assert(sistema.registrarReceta(r2, true));
+
+            // POS con stock 0, cantidad <= 0 o SKU inexistente
+            assert(!sistema.registrarVentaPOS(sku, 1, {1, 12, 2026}));
+            assert(!sistema.registrarVentaPOS(sku, 0, {1, 12, 2026}));
+            assert(!sistema.registrarVentaPOS(sku, -3, {1, 12, 2026}));
+            assert(!sistema.registrarVentaPOS("NO-EXISTE", 1, {1, 12, 2026}));
+
+            assert(sistema.eliminarProducto(sku));
+            assert(sistema.eliminarReceta(sku));
+            assert(!sistema.existeProducto(sku));
+            assert(!sistema.existeReceta(sku));
+        }
+
+        // Mezcla segura de objetos en stack (tomarPropiedad = false) con heap
+        ProductoPanaderia prodStack("STK-001", "Producto Stack", TipoMasaBase::INTEGRAL,
+                                    65.0, 90, 27.0, 30, 200, 0.90, 5, 1, {20, 12, 2026}, 4.0);
+        Receta recStack(prodStack);
+        recStack.agregarElemento(recStack.getRaiz(), ElementoReceta("MP-HAR-001", 0.9, "kg"));
+        assert(sistema.registrarProducto(&prodStack, false));
+        assert(sistema.registrarReceta(&recStack, false));
+        assert(sistema.eliminarProducto("STK-001"));
+        assert(sistema.eliminarReceta("STK-001"));
+
+        // Pedidos de produccion invalidos no alteran el Kardex
+        const size_t movAntes = sistema.getKardex().totalMovimientos();
+        Designar::DynArray<ElementoReceta> ins;
+        assert(!sistema.procesarPedidoProduccion("PAN-JAM-001", 0.0, {1, 12, 2026}, ins));
+        assert(!sistema.procesarPedidoProduccion("PAN-JAM-001", -2.0, {1, 12, 2026}, ins));
+        assert(!sistema.procesarPedidoProduccion("PAN-JAM-001", std::numeric_limits<double>::quiet_NaN(), {1, 12, 2026}, ins));
+        assert(!sistema.procesarPedidoProduccion("SKU-INEXISTENTE", 5.0, {1, 12, 2026}, ins));
+        assert(ins.is_empty());
+        assert(sistema.getKardex().totalMovimientos() == movAntes);
+    }
+
+    // 9.4 LoteProduccion y GestionPerecederos: copia, vaciado y destructores (~)
+    {
+        LoteProduccion lote("LOT-BORDE-001", "PAN-JAM-001", 5.0, {1, 12, 2026});
+        lote.registrarEvento("Pesaje", "Control inicial", "Tester", {1, 12, 2026});
+        lote.registrarEvento("Horneado", "Control final", "Tester", {1, 12, 2026});
+        LoteProduccion copiaLote = lote;
+        assert(copiaLote.getNumeroEventos() == static_cast<size_t>(2));
+
+        GestionPerecederos almacen;
+        almacen.registrarPerecedero(ProductoPanaderia("MP-A", "Insumo A", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                                    0, 0, 0, 0, 0, 1.0, 5, 1, {5, 12, 2026}, 1.0));
+        almacen.registrarPerecedero(ProductoPanaderia("MP-B", "Insumo B", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                                    0, 0, 0, 0, 0, 1.0, 5, 1, {3, 12, 2026}, 1.0));
+        while (almacen.tienePerecederos())
+        {
+            almacen.despacharProximoAVencer();
+        }
+        assert(almacen.totalPerecederos() == static_cast<size_t>(0));
+    }
+
+    std::cout << "[OK] Auditoria de memoria, destructores y casos borde (RAII, nullptr, stock 0, entradas invalidas)\n";
+}
+
+int main()
+{
+    std::cout << "====================================================\n";
+    std::cout << "  SUITE DE PRUEBAS UNITARIAS E INTEGRALES (bin/test)\n";
+    std::cout << "====================================================\n";
+
+    probarOrdenesProduccion();
+    probarPuntoDeVentaHashMap();
+    probarExplosionRecetasDFS();
+    probarTrazabilidadSLList();
+    probarControlVencimientosFEFO();
+    probarKardexAVL();
+    probarPersistenciaJSON();
+    probarBenchmarkOrdenamiento();
+    probarCasosBordeYMemoria();
+
+    std::cout << "====================================================\n";
+    std::cout << "  TODAS LAS ASERCIONES PASARON CON EXITO\n";
+    std::cout << "====================================================\n";
+    return 0;
+}

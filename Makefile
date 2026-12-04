@@ -13,48 +13,48 @@ IMGUI_DIR   := IMGUI
 BUILDDIR    := build
 BINDIR      := bin
 
-TARGET      := $(BINDIR)/bakery_system
-GUI_TARGET  := $(BINDIR)/bakery_gui
-TEST_TARGET := $(BINDIR)/test_system
+GUI_TARGET  := $(BINDIR)/gui
+TEST_TARGET := $(BINDIR)/test
+CLI_TARGET  := $(BINDIR)/cli
 
 # Detección de Sistema Operativo (Windows vs macOS vs Linux)
 ifeq ($(OS),Windows_NT)
     MKDIR_BUILD = if not exist $(subst /,\,$(BUILDDIR)) mkdir $(subst /,\,$(BUILDDIR))
     MKDIR_BIN   = if not exist $(subst /,\,$(BINDIR)) mkdir $(subst /,\,$(BINDIR))
     CLEAN_CMD   = rmdir /S /Q $(subst /,\,$(BUILDDIR)) $(subst /,\,$(BINDIR)) 2>nul || exit 0
-    EXEC        = $(subst /,\,$(TARGET))
     EXEC_GUI    = $(subst /,\,$(GUI_TARGET))
     EXEC_TEST   = $(subst /,\,$(TEST_TARGET))
+    EXEC_CLI    = $(subst /,\,$(CLI_TARGET))
     
     # En Windows: Enlace estático + Ocultar consola (-mwindows) + Librerías Win32/OpenGL
-    SDL2_CFLAGS           := 
-    GUI_LIBS              := -static -static-libgcc -static-libstdc++ -mwindows -lopengl32 -lgdi32 -ldwmapi -limm32
+    SDL2_CFLAGS           =
+    GUI_LIBS              = -static -static-libgcc -static-libstdc++ -mwindows -lopengl32 -lgdi32 -ldwmapi -limm32
     IMGUI_BACKEND_EXCLUDE := $(IMGUI_DIR)/imgui_impl_sdl2.cpp
 else
     MKDIR_BUILD = mkdir -p $(BUILDDIR)
     MKDIR_BIN   = mkdir -p $(BINDIR)
     CLEAN_CMD   = rm -rf $(BUILDDIR) $(BINDIR)
-    EXEC        = ./$(TARGET)
     EXEC_GUI    = ./$(GUI_TARGET)
     EXEC_TEST   = ./$(TEST_TARGET)
+    EXEC_CLI    = ./$(CLI_TARGET)
     IMGUI_BACKEND_EXCLUDE := $(IMGUI_DIR)/imgui_impl_win32.cpp
     
     UNAME_S     := $(shell uname -s)
     ifeq ($(UNAME_S),Darwin)
-        SDL2_CFLAGS := $(shell sdl2-config --cflags)
-        GUI_LIBS    := $(shell sdl2-config --libs) -framework OpenGL -framework Cocoa -framework IOKit -framework CoreVideo
+        SDL2_CFLAGS = $(shell sdl2-config --cflags 2>/dev/null)
+        GUI_LIBS    = $(shell sdl2-config --libs 2>/dev/null) -framework OpenGL -framework Cocoa -framework IOKit -framework CoreVideo
     else
         # En Linux: Portabilidad estática del runtime de C++ + SDL2/OpenGL
-        SDL2_CFLAGS := $(shell sdl2-config --cflags)
-        GUI_LIBS    := -static-libgcc -static-libstdc++ $(shell sdl2-config --libs) -lGL -ldl
+        SDL2_CFLAGS = $(shell sdl2-config --cflags 2>/dev/null)
+        GUI_LIBS    = -static-libgcc -static-libstdc++ $(shell sdl2-config --libs 2>/dev/null) -lGL -ldl
     endif
 endif
 
 # Rutas de Inclusión:
 # - INCLUDEPATH: solo cabeceras propias + DeSiGNAR (CLI y Tests no requieren SDL2/ImGui)
-# - GUI_INCLUDEPATH: agrega IMGUI y SDL2 únicamente para la interfaz gráfica
+# - GUI_INCLUDEPATH: agrega IMGUI y SDL2 únicamente para la interfaz gráfica (evaluación diferida)
 INCLUDEPATH     := -I$(INCDIR) -isystem DESIGNAR/include
-GUI_INCLUDEPATH := $(INCLUDEPATH) -isystem $(IMGUI_DIR) $(SDL2_CFLAGS)
+GUI_INCLUDEPATH = $(INCLUDEPATH) -isystem $(IMGUI_DIR) $(SDL2_CFLAGS)
 
 FLAGS           := -g $(CXXFLAGS)
 
@@ -91,10 +91,10 @@ $(BUILDDIR)/%.o: $(SRCDIR)/%.cpp $(INCLUDES)
 	@echo "Compilando: $<"
 	$(CXX) $(FLAGS) $(INCLUDEPATH) -c $< -o $@
 
-# Enlace del ejecutable CLI legado (Interfaz de consola - no requiere SDL2)
-$(TARGET): $(MAIN_OBJECT) $(COMMON_OBJECTS)
+# Enlace del ejecutable CLI opcional (Interfaz de consola - no requiere SDL2)
+$(CLI_TARGET): $(MAIN_OBJECT) $(COMMON_OBJECTS)
 	@$(MKDIR_BIN)
-	@echo "Enlazando ejecutable CLI (legado): $@"
+	@echo "Enlazando ejecutable CLI (opcional): $@"
 	$(CXX) $(FLAGS) $(MAIN_OBJECT) $(COMMON_OBJECTS) -o $@
 
 # Enlace del ejecutable GUI (Objetivo principal - Dear ImGui + SDL2/Win32)
@@ -109,20 +109,23 @@ $(TEST_TARGET): $(TEST_OBJECT) $(COMMON_OBJECTS)
 	@echo "Enlazando ejecutable de pruebas: $@"
 	$(CXX) $(FLAGS) $(TEST_OBJECT) $(COMMON_OBJECTS) -o $@
 
-# Ejecutar el sistema en modo CLI (legado / descontinuado para nuevos modulos)
-run: $(TARGET)
-	$(EXEC)
-
-# Compilar y ejecutar el sistema en modo Interfaz Gráfica (GUI)
-gui: $(GUI_TARGET)
+# Compilar y ejecutar el sistema en modo Interfaz Gráfica (GUI por defecto)
+run: $(GUI_TARGET)
 	$(EXEC_GUI)
 
-# Compilar y ejecutar las pruebas automatizadas
+# Alias compatible hacia atrás para ejecutar la interfaz gráfica
+gui: run
+
+# Compilar y ejecutar las pruebas automatizadas (sin dependencias gráficas)
 test: $(TEST_TARGET)
 	$(EXEC_TEST)
+
+# Regla secundaria opcional para compilar y ejecutar la versión de consola (CLI)
+cli: $(CLI_TARGET)
+	$(EXEC_CLI)
 
 clean:
 	@echo "Limpiando archivos de compilacion..."
 	@$(CLEAN_CMD)
 
-.PHONY: all clean run gui test
+.PHONY: all clean run gui test cli

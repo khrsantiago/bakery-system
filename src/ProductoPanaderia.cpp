@@ -2,7 +2,7 @@
 
 ProductoPanaderia::ProductoPanaderia(): tipoMasaBase(TipoMasaBase::BLANDA_ENRIQUECIDA), porcentajeHidratacion(0.0), tiempoFermentacion(0), temperaturaFermentacion(0.0),
       tiempoHorneado(0), temperaturaHorneado(0), rendimientoMasa(1.0),
-      stockActual(0), stockMinimo(0), fechaVencimiento{0, 0, 0}, costoUnitario(0.0) {}
+      stockActual(0), stockMinimo(0), fechaVencimiento{0, 0, 0}, costoUnitario(0.0), esPerecedero(false) {}
 
 ProductoPanaderia::ProductoPanaderia(std::string sku, std::string nom, TipoMasaBase masa,
                                      double hidratacion, int tFerm, double tempFerm,
@@ -13,10 +13,13 @@ ProductoPanaderia::ProductoPanaderia(std::string sku, std::string nom, TipoMasaB
       temperaturaFermentacion(tempFerm), tiempoHorneado(tHorn),
       temperaturaHorneado(tempHorn), rendimientoMasa(rendimiento),
       stockActual(stockAct), stockMinimo(stockMin),
-      fechaVencimiento(fVenc), costoUnitario(precio) {}
+      fechaVencimiento(fVenc), costoUnitario(precio), esPerecedero(false) {}
 
 void ProductoPanaderia::reducirStock(int cantidad)
 {
+    if (cantidad <= 0)
+        return;
+
     if (cantidad <= stockActual)
         stockActual -= cantidad;
     else

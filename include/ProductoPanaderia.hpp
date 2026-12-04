@@ -62,7 +62,7 @@ private:
     int stockMinimo;
     fecha fechaVencimiento;
     double costoUnitario;
-    bool esPerecedero;
+    bool esPerecedero = false;
 public:
     ProductoPanaderia();
     ProductoPanaderia(std::string sku, std::string nom, TipoMasaBase masa, double hidratacion, int tFerm, double tempFerm, int tHorn, int tempHorn, double rendimiento, int stockAct, int stockMin, fecha fVenc, double precio = 0.0);
@@ -83,7 +83,7 @@ public:
     double getCostoUnitario() const { return costoUnitario; }
     const Designar::DynArray<std::string>& getAlergenos() const { return alergenos; }
 
-    void setStockActual(int nuevoStock) { stockActual = nuevoStock; }
+    void setStockActual(int nuevoStock) { stockActual = (nuevoStock < 0) ? 0 : nuevoStock; }
     
     void reducirStock(int cantidad);
     void aumentarStock(int cantidad);
