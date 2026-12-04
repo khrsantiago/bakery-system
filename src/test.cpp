@@ -120,6 +120,43 @@ void probarOrdenesProduccion()
         assert(porPrio[3].getIdOrden() == "ORD-002");
     }
 
+    // Sobrecarga de 2 argumentos (ALGORITMO_PLANIFICACION_DEFECTO)
+    {
+        Designar::DynArray<TareaProduccion> vaciaDef;
+        ordenarPlanificacion(vaciaDef, CriterioOrdenamiento::HORA_ENTREGA);
+        assert(vaciaDef.is_empty());
+
+        Designar::DynArray<TareaProduccion> unitDef;
+        unitDef.append(TareaProduccion("ORD-DEF", "PAN-CAN-001", 450, 60, "Solera", 1));
+        ordenarPlanificacion(unitDef, CriterioOrdenamiento::PRIORIDAD);
+        assert(unitDef.size() == static_cast<Designar::nat_t>(1));
+        assert(unitDef[0].getIdOrden() == "ORD-DEF");
+
+        Designar::DynArray<TareaProduccion> defHora = base;
+        ordenarPlanificacion(defHora, CriterioOrdenamiento::HORA_ENTREGA);
+        assert(estaOrdenadoSegunCriterio(defHora, CriterioOrdenamiento::HORA_ENTREGA));
+        assert(defHora[0].getIdOrden() == "ORD-003");
+        assert(defHora[1].getIdOrden() == "ORD-002");
+        assert(defHora[2].getIdOrden() == "ORD-004");
+        assert(defHora[3].getIdOrden() == "ORD-001");
+
+        Designar::DynArray<TareaProduccion> defTiempo = base;
+        ordenarPlanificacion(defTiempo, CriterioOrdenamiento::TIEMPO_PROCESO);
+        assert(estaOrdenadoSegunCriterio(defTiempo, CriterioOrdenamiento::TIEMPO_PROCESO));
+        assert(defTiempo[0].getIdOrden() == "ORD-003");
+        assert(defTiempo[1].getIdOrden() == "ORD-004");
+        assert(defTiempo[2].getIdOrden() == "ORD-001");
+        assert(defTiempo[3].getIdOrden() == "ORD-002");
+
+        Designar::DynArray<TareaProduccion> defPrio = base;
+        ordenarPlanificacion(defPrio, CriterioOrdenamiento::PRIORIDAD);
+        assert(estaOrdenadoSegunCriterio(defPrio, CriterioOrdenamiento::PRIORIDAD));
+        assert(defPrio[0].getIdOrden() == "ORD-003");
+        assert(defPrio[1].getIdOrden() == "ORD-004");
+        assert(defPrio[2].getIdOrden() == "ORD-001");
+        assert(defPrio[3].getIdOrden() == "ORD-002");
+    }
+
     // Validación en escenarios completos (ALEATORIO, CASI_ORDENADO, ORDENADO, INVERSO)
     const CriterioOrdenamiento criterios[] = {
         CriterioOrdenamiento::HORA_ENTREGA,
@@ -147,10 +184,18 @@ void probarOrdenesProduccion()
                 assert(copia.size() == static_cast<Designar::nat_t>(100));
                 assert(estaOrdenadoSegunCriterio(copia, crit));
             }
+
+            if (est == EstadoLista::ALEATORIO || est == EstadoLista::INVERSO)
+            {
+                Designar::DynArray<TareaProduccion> copiaDef = lote;
+                ordenarPlanificacion(copiaDef, crit);
+                assert(copiaDef.size() == static_cast<Designar::nat_t>(100));
+                assert(estaOrdenadoSegunCriterio(copiaDef, crit));
+            }
         }
     }
 
-    std::cout << "[OK] Ordenes de Produccion (3 criterios x 3 algoritmos x 4 escenarios)\n";
+    std::cout << "[OK] Ordenes de Produccion (3 criterios x 3 algoritmos + defecto x 4 escenarios)\n";
 }
 
 // ============================================================================

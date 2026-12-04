@@ -13,7 +13,7 @@ Proyecto de **Programación III** — **Universidad de Los Andes (ULA)**.
 
 **Bakery System** es una aplicación de escritorio escrita en **C++17** para la gestión integral de una panadería artesanal e industrial, construida sobre estructuras de datos y algoritmos de la biblioteca **DeSiGNAR** (ULA) en modo *header-only*.
 
-El sistema integra una **Interfaz Gráfica de Escritorio (GUI)** desarrollada con **Dear ImGui v1.91.8** (6 módulos operativos sobre **SDL2/Win32 + OpenGL3**), persistencia automática en formato JSON, una suite independiente de pruebas unitarias e integrales automatizadas (`assert`) y un modo opcional de línea de comandos (CLI).
+El sistema integra una **Interfaz Gráfica de Escritorio (GUI)** desarrollada con **Dear ImGui v1.91.8** (6 módulos operativos en modo estándar sobre **SDL2/Win32 + OpenGL3**, más una pestaña de evaluación técnica al iniciar con `--tecnico`), persistencia automática en formato JSON, una suite independiente de pruebas unitarias e integrales automatizadas (`assert`) y un modo opcional de línea de comandos (CLI).
 
 ---
 
@@ -22,27 +22,48 @@ El sistema integra una **Interfaz Gráfica de Escritorio (GUI)** desarrollada co
 Desde la raíz del repositorio, ejecuta cualquiera de los comandos estándar del `Makefile`:
 
 ```bash
-make clean   # Limpia compilaciones previas (opcional)
-make run     # Compila y abre la interfaz gráfica principal (bin/gui)
-make test    # Compila y ejecuta la suite de pruebas unitarias (bin/test)
-make cli     # Opcional: compila y ejecuta la versión de consola (bin/cli)
+make clean     # Limpia compilaciones previas (opcional)
+make run       # Compila y abre la interfaz gráfica en modo usuario final (bin/gui)
+make run-tech  # Compila y abre la GUI en modo técnico (./bin/gui --tecnico)
+make test      # Compila y ejecuta la suite de pruebas unitarias (bin/test)
+make cli       # Opcional: compila y ejecuta la versión de consola (bin/cli)
 ```
 
 - **`make`** (sin argumentos) compila el ejecutable gráfico principal `bin/gui` con `-std=c++17 -Wall -Wextra -O2`.
-- **`make run`** es el comando principal de entrada para evaluación: compila (si es necesario) y lanza directamente la interfaz gráfica de Dear ImGui.
+- **`make run`** (`./bin/gui`) inicia la aplicación en **modo usuario final**: muestra 6 módulos operativos orientados al personal de panadería, iconos de ayuda `?` con explicaciones prácticas de uso y ordenamiento automático en *Planificación* usando el algoritmo predeterminado (`ALGORITMO_PLANIFICACION_DEFECTO`).
+- **`make run-tech`** (`./bin/gui --tecnico`) activa el **modo técnico**: revela las estructuras `DeSiGNAR` y complejidades asintóticas en los tooltips `?`, habilita el selector de algoritmo en *Planificación* y añade la **Pestaña 7: Benchmark de Algoritmos** (métricas presentadas en milisegundos `ms`).
 - **`make test`** compila y ejecuta la suite completa de 9 bloques de verificación en terminal (`bin/test`), sin depender de SDL2 ni librerías gráficas.
 - **`make cli`** es la regla secundaria opcional para acceder al menú clásico de consola (`bin/cli`), también libre de dependencias gráficas.
 
 ---
 
-## Funcionalidades Principales (6 Pestañas en GUI)
+## Funcionalidades Principales (GUI)
 
 1. **Punto de Venta (POS):** Catálogo paginado, búsqueda instantánea por código `SKU` en $O(1)$ mediante Tabla Hash (`HashMap`) o filtrado por nombre, validación de existencias y cobro directo sincronizado con el Kardex AVL.
 2. **Catálogo de Productos y Constructor de Recetas:** Alta y baja en $O(1)$ con validación temprana de códigos `SKU` duplicados, verificación de fechas reales/rangos numéricos y editor visual de recetas jerárquicas multinivel (`MTreeNode`).
 3. **Cocina y Explosión Recursiva de Recetas (DFS):** Desglose multinivel ajustado por factor de rendimiento y merma, generación automática de egresos en el Kardex AVL y creación de lotes de producción con trazabilidad.
 4. **Trazabilidad de Lotes (`SLList`) y Perecederos (`Min-Heap` FEFO):** Bitácora cronológica de etapas por lote y despacho prioritario de materias primas próximas a vencer (*First Expired, First Out*).
 5. **Kardex de Inventario (`AVLTree`):** Registro histórico auto-balanceado con consultas por rango de fechas mediante recorrido *in-order* acotado $O(\log n + k)$, filtros por tipo/texto y verificación en tiempo real del invariante de balanceo AVL.
-6. **Planificación Diaria y Benchmark Comparativo (`DynArray` + Ordenamiento):** Organización de órdenes de horneado por *Hora de Entrega*, *Tiempo de Proceso* o *Prioridad*, acompañada de un motor de benchmark empírico en microsegundos ($\mu\text{s}$) que compara `InsertionSort`, `MergeSort` y `QuickSort`.
+6. **Planificación de Producción (`DynArray` + Ordenamiento):** Organización diaria de órdenes de horneado por *Hora de Entrega*, *Tiempo de Proceso* o *Prioridad*, tanto desde el selector como haciendo clic directamente en las cabeceras ordenables de la tabla (`ENTREGA`, `PROCESO`, `PRIORIDAD`). En modo normal utiliza el algoritmo interno predeterminado (`ALGORITMO_PLANIFICACION_DEFECTO`).
+7. **Benchmark de Algoritmos (solo con `--tecnico` / `make run-tech`):** Pestaña independiente para comparar empíricamente `InsertionSort`, `MergeSort` y `QuickSort` en tiempos promedio, mínimo y máximo mostrados en **milisegundos (`ms`)**.
+
+---
+
+## Accesibilidad y Atajos de Teclado (GUI)
+
+La interfaz puede operarse íntegramente desde el teclado:
+
+| Atajo | Acción |
+| :--- | :--- |
+| `Tab` / `Shift + Tab` | Mover el foco entre campos, botones, sliders e iconos de ayuda (`?`) |
+| `Flechas` / `Espacio` / `Enter` | Desplazarse, abrir listas desplegables y activar botones o formularios |
+| `Izq` / `Der` / `Inicio` / `Fin` | Ajustar sliders (mantener `Shift` para pasos amplios) |
+| `Ctrl + 1 .. 6` (`Ctrl + 1 .. 7` en `--tecnico`) | Cambiar directamente entre módulos |
+| `Ctrl + F` | Enfocar el buscador rápido en **Punto de Venta (POS)** |
+| `RePag` / `AvPag` | Cambiar de página en el catálogo de **Punto de Venta (POS)** |
+| `Ctrl + S` / `Ctrl + R` | Guardar o recargar el archivo JSON de datos |
+| `Ctrl + '+'` / `'-'` / `'0'` | Aumentar, reducir o restablecer el tamaño de texto |
+| `F1` / `Esc` | Abrir o cerrar la guía modal de atajos dentro de la aplicación |
 
 ---
 
@@ -55,7 +76,7 @@ make cli     # Opcional: compila y ejecuta la versión de consola (bin/cli)
 | **Trazabilidad de Lotes** | `LoteProduccion.hpp` / `.cpp` | `Designar::SLList<EventoTrazabilidad>` | $O(1)$ inserción | Bitácora cronológica secuencial (*append-only*) de etapas por lote. |
 | **Insumos Perecederos (FEFO)** | `GestionPerecederos.hpp` / `.cpp` | `Designar::DynHeap` (Min-Heap) | $O(1)$ consulta / $O(\log n)$ extracción | Priorización automática de insumos según fecha de vencimiento más temprana. |
 | **Kardex Histórico** | `KardexInventario.hpp` / `.cpp` | `Designar::AVLTree<MovimientoKardex>` | $O(\log n)$ inserción / $O(\log n + k)$ rango | Registro balanceado de entradas, egresos, ventas POS y ajustes por rango de fechas. |
-| **Planificación y Benchmark** | `TareaProduccion.hpp`, `CriteriosOrdenamiento.hpp`, `OrdenamientoProduccion.hpp`, `BenchmarkOrdenamiento.hpp` / `.cpp` | `Designar::DynArray<TareaProduccion>`, `insertion_sort`, `merge_sort`, `quicksort`, `clock_t` | $O(n)$–$O(n^2)$ / $O(n \log n)$ | Planificación de cocina por criterios de negocio y medición comparativa en $\mu\text{s}$. |
+| **Planificación y Benchmark** | `TareaProduccion.hpp`, `CriteriosOrdenamiento.hpp`, `OrdenamientoProduccion.hpp`, `BenchmarkOrdenamiento.hpp` / `.cpp` | `Designar::DynArray<TareaProduccion>`, `insertion_sort`, `merge_sort`, `quicksort`, `clock_t` | $O(n)$–$O(n^2)$ / $O(n \log n)$ | Planificación de cocina por criterios de negocio y medición comparativa (motor interno en $\mu\text{s}$, presentado en `ms` en la GUI `--tecnico`). |
 
 ---
 
@@ -64,7 +85,8 @@ make cli     # Opcional: compila y ejecuta la versión de consola (bin/cli)
 | Comando | Ejecutable | Descripción | ¿Requiere librerías gráficas? |
 | :--- | :--- | :--- | :--- |
 | `make` | `bin/gui` | Compila la interfaz gráfica de escritorio (Dear ImGui) por defecto. | **Linux/WSL/macOS:** SDL2 + OpenGL<br>**Windows nativo:** Ninguna (Win32 + OpenGL nativos) |
-| `make run` | `bin/gui` | Compila y ejecuta la **interfaz gráfica principal** (alias `make gui`). | Igual que `make` |
+| `make run` | `bin/gui` | Compila y ejecuta la **interfaz gráfica en modo usuario final** (alias `make gui`). | Igual que `make` |
+| `make run-tech` | `bin/gui --tecnico` | Compila y ejecuta la interfaz gráfica con **modo técnico y pestaña Benchmark** habilitados. | Igual que `make` |
 | `make test` | `bin/test` | Compila y ejecuta la **suite de pruebas unitarias** e integrales (`assert`). | **No** (solo `g++` y `make`) |
 | `make cli` | `bin/cli` | Regla secundaria opcional para compilar y ejecutar la versión de consola. | **No** (solo `g++` y `make`) |
 | `make clean` | — | Elimina los artefactos compilados en `build/` y `bin/`. | — |
