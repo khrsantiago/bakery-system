@@ -33,6 +33,8 @@
 namespace
 {
     const std::string RUTA_PERSISTENCIA_JSON = "data/bakery_data.json";
+    bool g_modoTecnico = false;
+    constexpr double US_A_MS = 1.0 / 1000.0;
 
     // =========================================================================
     // SISTEMA DE DISENO GOOGLE STITCH ("Bakery System" - Minimalismo Calido)
@@ -239,13 +241,16 @@ namespace
         colors[ImGuiCol_TableBorderLight]     = Paleta::BORDE;
         colors[ImGuiCol_TableRowBg]           = Paleta::TARJETA;
         colors[ImGuiCol_TableRowBgAlt]        = Paleta::FONDO_LIENZO;
+        colors[ImGuiCol_NavCursor]            = Paleta::PRIMARIO;
+        colors[ImGuiCol_NavWindowingHighlight] = Paleta::PRIMARIO_HOVER;
+        colors[ImGuiCol_NavWindowingDimBg]    = ImVec4(0.110f, 0.110f, 0.102f, 0.25f);
     }
 
     // =========================================================================
-    // COMPONENTES VISUALES REUTILIZABLES Y TOOLTIPS TECNICOS
+    // COMPONENTES VISUALES REUTILIZABLES Y TOOLTIPS DUALES (USUARIO / TECNICO)
     // =========================================================================
 
-    void mostrarTooltipTecnico(const char* tituloTec, const char* detalleTec)
+    void mostrarTooltip(const char* titulo, const char* detalle, bool esTecnico)
     {
         if (!ImGui::BeginTooltip())
         {
@@ -262,7 +267,8 @@ namespace
         {
             ImGui::PushFont(g_fuentes.pequenaBold);
         }
-        ImGui::TextColored(Paleta::TOOLTIP_ACENTO, "Detalle Tecnico · %s", tituloTec);
+        ImGui::TextColored(Paleta::TOOLTIP_ACENTO, "%s \xC2\xB7 %s",
+                           esTecnico ? "Detalle Tecnico" : "Ayuda", titulo);
         if (g_fuentes.pequenaBold != nullptr)
         {
             ImGui::PopFont();
@@ -272,7 +278,7 @@ namespace
         {
             ImGui::PushFont(g_fuentes.pequena);
         }
-        ImGui::TextColored(Paleta::TOOLTIP_TEXTO, "%s", detalleTec);
+        ImGui::TextColored(Paleta::TOOLTIP_TEXTO, "%s", detalle);
         if (g_fuentes.pequena != nullptr)
         {
             ImGui::PopFont();
@@ -281,7 +287,14 @@ namespace
         ImGui::EndTooltip();
     }
 
-    void iconoInfoTecnica(const char* id, const char* tituloTec, const char* detalleTec)
+    void mostrarTooltipTecnico(const char* tituloTec, const char* detalleTec)
+    {
+        mostrarTooltip(tituloTec, detalleTec, true);
+    }
+
+    void iconoAyudaDual(const char* id,
+                        const char* tituloUsr, const char* detalleUsr,
+                        const char* tituloTec, const char* detalleTec)
     {
         const float em = ImGui::GetFontSize();
         const float diametro = std::max(18.0f, em * 1.15f);
@@ -289,23 +302,29 @@ namespace
 
         ImGui::InvisibleButton(id, ImVec2(diametro, diametro));
         const bool hover = ImGui::IsItemHovered();
+        const bool focused = ImGui::IsItemFocused();
+        const bool resaltado = hover || focused;
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 centro(pos.x + diametro * 0.5f, pos.y + diametro * 0.5f);
         const float radio = diametro * 0.46f;
 
         const ImU32 colFondo = ImGui::ColorConvertFloat4ToU32(
-            hover ? Paleta::PRIMARIO : Paleta::SUPERFICIE_CODE
+            resaltado ? Paleta::PRIMARIO : Paleta::SUPERFICIE_CODE
         );
         const ImU32 colBorde = ImGui::ColorConvertFloat4ToU32(
-            hover ? Paleta::PRIMARIO : Paleta::BORDE
+            resaltado ? Paleta::PRIMARIO : Paleta::BORDE
         );
         const ImU32 colTexto = ImGui::ColorConvertFloat4ToU32(
-            hover ? Paleta::BLANCO : Paleta::TEXTO_SUAVE
+            resaltado ? Paleta::BLANCO : Paleta::TEXTO_SUAVE
         );
 
         dl->AddCircleFilled(centro, radio, colFondo, 20);
         dl->AddCircle(centro, radio, colBorde, 20, 1.0f);
+        if (focused)
+        {
+            dl->AddCircle(centro, radio + 2.5f, ImGui::ColorConvertFloat4ToU32(Paleta::PRIMARIO_HOVER), 20, 2.0f);
+        }
 
         ImFont* f = (g_fuentes.pequenaBold != nullptr) ? g_fuentes.pequenaBold : ImGui::GetFont();
         const float fontSz = f->FontSize * 0.92f;
@@ -314,10 +333,21 @@ namespace
                     ImVec2(centro.x - txtSz.x * 0.5f, centro.y - txtSz.y * 0.52f),
                     colTexto, "?");
 
-        if (hover)
+        if (resaltado)
         {
-            mostrarTooltipTecnico(tituloTec, detalleTec);
+            const bool usarTec = g_modoTecnico || tituloUsr == nullptr || detalleUsr == nullptr;
+            const char* tit = usarTec ? tituloTec : tituloUsr;
+            const char* det = usarTec ? detalleTec : detalleUsr;
+            if (tit != nullptr && det != nullptr)
+            {
+                mostrarTooltip(tit, det, usarTec);
+            }
         }
+    }
+
+    void iconoInfoTecnica(const char* id, const char* tituloTec, const char* detalleTec)
+    {
+        iconoAyudaDual(id, nullptr, nullptr, tituloTec, detalleTec);
     }
 
     void dibujarPill(const char* texto, ImVec4 fondo, ImVec4 colorTexto, ImFont* fuente = nullptr, bool conPunto = false)
@@ -353,7 +383,8 @@ namespace
     }
 
     void dibujarBannerEstado(const char* texto, bool exito,
-                             const char* tituloTec = nullptr, const char* detalleTec = nullptr)
+                             const char* tituloTec = nullptr, const char* detalleTec = nullptr,
+                             const char* tituloUsr = nullptr, const char* detalleUsr = nullptr)
     {
         const ImVec4 fondo = exito ? Paleta::EXITO_FONDO : Paleta::ERROR_FONDO;
         const ImVec4 fg    = exito ? Paleta::EXITO_TEXTO : Paleta::ERROR_TEXTO;
@@ -373,10 +404,10 @@ namespace
         {
             ImGui::PopFont();
         }
-        if (tituloTec != nullptr && detalleTec != nullptr)
+        if ((tituloTec != nullptr && detalleTec != nullptr) || (tituloUsr != nullptr && detalleUsr != nullptr))
         {
             ImGui::SameLine();
-            iconoInfoTecnica("##InfoBanner", tituloTec, detalleTec);
+            iconoAyudaDual("##InfoBanner", tituloUsr, detalleUsr, tituloTec, detalleTec);
         }
         ImGui::EndChild();
         ImGui::PopStyleVar(2);
@@ -470,7 +501,9 @@ namespace
     }
 
     void dibujarEncabezadoSeccion(const char* titulo, const char* subtitulo,
-                                  const char* idTooltip, const char* tituloTec, const char* detalleTec)
+                                  const char* idTooltip,
+                                  const char* tituloUsr, const char* detalleUsr,
+                                  const char* tituloTec, const char* detalleTec)
     {
         if (g_fuentes.titulo != nullptr)
         {
@@ -483,7 +516,7 @@ namespace
         }
         ImGui::SameLine();
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3.0f);
-        iconoInfoTecnica(idTooltip, tituloTec, detalleTec);
+        iconoAyudaDual(idTooltip, tituloUsr, detalleUsr, tituloTec, detalleTec);
 
         if (subtitulo != nullptr && subtitulo[0] != '\0')
         {
@@ -502,7 +535,8 @@ namespace
     void dibujarTarjetaKPI(const char* id, float ancho, const char* etiqueta,
                            const char* valor, const char* subtitulo,
                            ImVec4 colorValor = Paleta::TEXTO,
-                           const char* tituloTec = nullptr, const char* detalleTec = nullptr)
+                           const char* tituloTec = nullptr, const char* detalleTec = nullptr,
+                           const char* tituloUsr = nullptr, const char* detalleUsr = nullptr)
     {
         comenzarTarjeta(id, ImVec2(ancho, 0.0f), true);
         if (g_fuentes.pequena != nullptr)
@@ -535,11 +569,63 @@ namespace
                 ImGui::PopFont();
             }
         }
-        if (tituloTec != nullptr && detalleTec != nullptr && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows))
+        if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows))
         {
-            mostrarTooltipTecnico(tituloTec, detalleTec);
+            const bool usarTec = g_modoTecnico || tituloUsr == nullptr || detalleUsr == nullptr;
+            const char* tit = usarTec ? tituloTec : tituloUsr;
+            const char* det = usarTec ? detalleTec : detalleUsr;
+            if (tit != nullptr && det != nullptr)
+            {
+                mostrarTooltip(tit, det, usarTec);
+            }
         }
         terminarTarjeta();
+    }
+
+    void etiquetarCampo(const char* etiqueta)
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(Paleta::TEXTO_SUAVE, "%s:", etiqueta);
+        ImGui::SameLine();
+    }
+
+    bool campoTextoAntes(const char* etiqueta, const char* id, char* buf, size_t tam,
+                         float ancho = -1.0f, ImGuiInputTextFlags flags = 0)
+    {
+        etiquetarCampo(etiqueta);
+        ImGui::SetNextItemWidth(ancho);
+        return ImGui::InputText(id, buf, tam, flags);
+    }
+
+    bool campoEnteroAntes(const char* etiqueta, const char* id, int* val,
+                          float ancho, int paso = 1, int pasoRapido = 10)
+    {
+        etiquetarCampo(etiqueta);
+        ImGui::SetNextItemWidth(ancho);
+        return ImGui::InputInt(id, val, paso, pasoRapido);
+    }
+
+    bool campoDecimalAntes(const char* etiqueta, const char* id, float* val,
+                           float ancho, float paso = 0.0f, float pasoRapido = 0.0f, const char* fmt = "%.2f")
+    {
+        etiquetarCampo(etiqueta);
+        ImGui::SetNextItemWidth(ancho);
+        return ImGui::InputFloat(id, val, paso, pasoRapido, fmt);
+    }
+
+    bool campoComboAntes(const char* etiqueta, const char* id, int* idx,
+                         const char* const items[], int count, float ancho = -1.0f)
+    {
+        etiquetarCampo(etiqueta);
+        ImGui::SetNextItemWidth(ancho);
+        return ImGui::Combo(id, idx, items, count);
+    }
+
+    bool comenzarComboAntes(const char* etiqueta, const char* id, const char* preview, float ancho = -1.0f)
+    {
+        etiquetarCampo(etiqueta);
+        ImGui::SetNextItemWidth(ancho);
+        return ImGui::BeginCombo(id, preview);
     }
 
     /**
@@ -587,22 +673,44 @@ namespace
         ImGui::InvisibleButton(id, ImVec2(w, altoCaja));
         const bool hovered = ImGui::IsItemHovered();
         const bool active  = ImGui::IsItemActive();
+        const bool focused = ImGui::IsItemFocused();
 
         const float padH = 14.0f;
         const float trackX0 = boxPos.x + padH;
         const float trackX1 = std::max(trackX0 + 16.0f, boxPos.x + w - padH);
         const float trackY  = boxPos.y + altoCaja * 0.5f;
+        const float paso    = (decimales <= 0) ? 1.0f : (decimales == 1 ? 0.1f : 0.01f);
 
-        if (active && vMax > vMin)
+        if (active && ImGui::IsMouseDown(ImGuiMouseButton_Left) && vMax > vMin)
         {
             const float mouseT = std::clamp(
                 (ImGui::GetIO().MousePos.x - trackX0) / (trackX1 - trackX0),
                 0.0f, 1.0f
             );
             float nuevo = vMin + mouseT * (vMax - vMin);
-            const float paso = (decimales <= 0) ? 1.0f : (decimales == 1 ? 0.1f : 0.01f);
             nuevo = std::round(nuevo / paso) * paso;
             *valor = std::clamp(nuevo, vMin, vMax);
+        }
+
+        if (focused && vMax > vMin)
+        {
+            const float pasoTecla = ImGui::GetIO().KeyShift ? (paso * 10.0f) : paso;
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
+            {
+                *valor = std::clamp(std::round((*valor - pasoTecla) / paso) * paso, vMin, vMax);
+            }
+            else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow))
+            {
+                *valor = std::clamp(std::round((*valor + pasoTecla) / paso) * paso, vMin, vMax);
+            }
+            else if (ImGui::IsKeyPressed(ImGuiKey_Home))
+            {
+                *valor = vMin;
+            }
+            else if (ImGui::IsKeyPressed(ImGuiKey_End))
+            {
+                *valor = vMax;
+            }
         }
 
         const float tNorm = (vMax > vMin)
@@ -614,6 +722,11 @@ namespace
         // Contenedor suave redondeado #F7F3ED
         dl->AddRectFilled(boxPos, ImVec2(boxPos.x + w, boxPos.y + altoCaja),
                           toU32Alpha(Paleta::SUPERFICIE_BAJA), 10.0f);
+        if (focused)
+        {
+            dl->AddRect(boxPos, ImVec2(boxPos.x + w, boxPos.y + altoCaja),
+                        toU32Alpha(Paleta::PRIMARIO), 10.0f, 0, 2.0f);
+        }
 
         // Pista completa sin marcar
         const float trackHalfH = 3.5f;
@@ -623,16 +736,16 @@ namespace
         dl->AddRect(trMin, trMax, toU32Alpha(ImVec4(0.720f, 0.690f, 0.650f, 1.00f)), trackHalfH, 0, 1.0f);
 
         // Barra de progreso marcada detras del punto
-        const ImVec4 colMarca = active ? Paleta::PRIMARIO_ACTIVO : (hovered ? Paleta::PRIMARIO_HOVER : Paleta::PRIMARIO);
+        const ImVec4 colMarca = active ? Paleta::PRIMARIO_ACTIVO : ((hovered || focused) ? Paleta::PRIMARIO_HOVER : Paleta::PRIMARIO);
         if (knobX > trackX0 + 1.0f)
         {
             dl->AddRectFilled(trMin, ImVec2(knobX, trackY + trackHalfH),
                               toU32Alpha(colMarca), trackHalfH);
         }
 
-        // Halo sutil en hover/drag y punto circular terracota
+        // Halo sutil en hover/drag/foco y punto circular terracota
         const float knobR = std::clamp(em * 0.46f, 7.0f, 9.5f);
-        if (hovered || active)
+        if (hovered || active || focused)
         {
             dl->AddCircleFilled(ImVec2(knobX, trackY), knobR + 4.5f,
                                 toU32Alpha(ImVec4(0.557f, 0.290f, 0.004f, 0.16f)), 24);
@@ -785,6 +898,9 @@ namespace
             "Punto de Venta",
             "Seleccione un producto del catalogo para despachar y actualizar existencias al instante.",
             "##TipPOSHeader",
+            "Como usar el Punto de Venta",
+            "Busque un pan por nombre o codigo en el catalogo de la izquierda, revise su ficha y stock disponible, "
+            "indique la cantidad a vender y presione 'Cobrar Venta' para descontar las unidades automaticamente.",
             "Tabla Hash por Codigo SKU",
             "Las busquedas y validaciones de productos usan Designar::HashMap (SeparateChainingHashTable) "
             "con funcion de dispersion FNV-1a de 64 bits (hashSKU) en complejidad promedio O(1)."
@@ -847,10 +963,13 @@ namespace
         }
         dibujarPill(lblReg, Paleta::SUPERFICIE_CODE, Paleta::TEXTO_CODIGO, g_fuentes.pequenaBold);
         ImGui::SameLine();
-        iconoInfoTecnica("##TipPOSCatalogo",
-                         "Indice Paginado + HashMap",
-                         "El listado paginado recorre Designar::DynArray<ProductoPanaderia*> de 5 en 5. "
-                         "Los codigos exactos se resuelven en O(1) via HashMap y el filtro de nombre recorre el catalogo.");
+        iconoAyudaDual("##TipPOSCatalogo",
+                       "Lista de Productos Disponibles",
+                       "Muestra los panes registrados en grupos de 5 por pagina. Haga clic en cualquier fila para abrir "
+                       "su ficha tecnica a la derecha, o navegue entre paginas con 'Anterior' y 'Siguiente'.",
+                       "Indice Paginado + HashMap",
+                       "El listado paginado recorre Designar::DynArray<ProductoPanaderia*> de 5 en 5. "
+                       "Los codigos exactos se resuelven en O(1) via HashMap y el filtro de nombre recorre el catalogo.");
         ImGui::Spacing();
 
         comenzarCajaSuave("##BoxBusquedaPOS");
@@ -865,6 +984,11 @@ namespace
         }
 
         bool ejecutarBusqueda = false;
+        const bool hayPopupPos = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        if (!hayPopupPos && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        {
+            ImGui::SetKeyboardFocusHere();
+        }
         ImGui::SetNextItemWidth(std::max(12.0f * em, ImGui::GetContentRegionAvail().x - 13.5f * em));
         if (ImGui::InputTextWithHint("##ConsultaPOS",
                                      "Codigo o nombre (ej. PAN-JAM-001, Canilla)...",
@@ -889,15 +1013,21 @@ namespace
             }
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipBuscarO1",
-                         "Busqueda Hibrida: HashMap O(1) + Filtro por Nombre",
-                         "Si ingresa un codigo exacto, consulta Designar::HashMap O(1) usando hashSKU (FNV-1a). "
-                         "Si escribe un nombre o coincidencia parcial, filtra el catalogo por codigo o nombre en tiempo real.");
+        iconoAyudaDual("##TipBuscarO1",
+                       "Como buscar productos",
+                       "Escriba el codigo exacto (ej. PAN-JAM-001) o parte del nombre del pan y presione Enter o 'Buscar'. "
+                       "Tambien puede elegir directamente por el numero de fila en 'Seleccion rapida por Nro'.",
+                       "Busqueda Hibrida: HashMap O(1) + Filtro por Nombre",
+                       "Si ingresa un codigo exacto, consulta Designar::HashMap O(1) usando hashSKU (FNV-1a). "
+                       "Si escribe un nombre o coincidencia parcial, filtra el catalogo por codigo o nombre en tiempo real.");
 
         ImGui::TextColored(Paleta::TEXTO_SUAVE, "Seleccion rapida por Nro:");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(5.8f * em);
         ImGui::InputInt("##NumSelPOS", &numeroSeleccion);
+        const bool elegirPorEnter = ImGui::IsItemDeactivatedAfterEdit() &&
+                                    (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                                     ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
         if (numeroSeleccion < 1)
         {
             numeroSeleccion = 1;
@@ -908,7 +1038,7 @@ namespace
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(totalProductos == 0);
-        if (botonSecundario("Elegir Nro") && totalProductos > 0)
+        if ((botonSecundario("Elegir Nro") || elegirPorEnter) && totalProductos > 0)
         {
             ProductoPanaderia* elegido = productos[static_cast<Designar::nat_t>(numeroSeleccion - 1)];
             if (elegido != nullptr)
@@ -1065,6 +1195,17 @@ namespace
             }
 
             ImGui::Spacing();
+            if (!ImGui::GetIO().WantTextInput && !hayPopupPos)
+            {
+                if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) && paginaActual > 0)
+                {
+                    --paginaActual;
+                }
+                else if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) && paginaActual + 1 < totalPaginas)
+                {
+                    ++paginaActual;
+                }
+            }
             ImGui::BeginDisabled(paginaActual <= 0);
             if (botonSecundario("<< Anterior"))
             {
@@ -1117,7 +1258,9 @@ namespace
         {
             dibujarBannerEstado("No existe un producto registrado con ese codigo.", false,
                                 "Busqueda HashMap O(1)",
-                                "catalogoProductos.search(sku) devolvio nullptr.");
+                                "catalogoProductos.search(sku) devolvio nullptr.",
+                                "Producto no encontrado",
+                                "Verifique el codigo ingresado o seleccione uno de los productos de la tabla de la izquierda.");
             terminarTarjeta();
             ImGui::EndChild();
             ImGui::PopStyleColor();
@@ -1204,11 +1347,14 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipCobroCaja",
-                         "Flujo HashMap -> Kardex AVL + JSON",
-                         "Al confirmar, sistema.registrarVentaPOS() valida stock en HashMap O(1), "
-                         "descuenta unidades e inserta un movimiento VENTA_POS en KardexInventario (AVLTree O(log n)), "
-                         "persistiendo el estado en data/bakery_data.json.");
+        iconoAyudaDual("##TipCobroCaja",
+                       "Registro de Cobro en Caja",
+                       "Ajuste las unidades con '-' o '+', verifique el monto total y confirme con 'Cobrar Venta'. "
+                       "La venta descuenta el stock al instante y queda anotada en el historial de inventario.",
+                       "Flujo HashMap -> Kardex AVL + JSON",
+                       "Al confirmar, sistema.registrarVentaPOS() valida stock en HashMap O(1), "
+                       "descuenta unidades e inserta un movimiento VENTA_POS en KardexInventario (AVLTree O(log n)), "
+                       "persistiendo el estado en data/bakery_data.json.");
         ImGui::SameLine();
         ImGui::TextColored(Paleta::TEXTO_SUAVE, "  Venta directa");
         ImGui::Spacing();
@@ -1347,6 +1493,9 @@ namespace
             "Catalogo de Productos y Recetas",
             "Gestione fichas tecnicas, parametros de fermentacion/horneado y formulacion de ingredientes.",
             "##TipCatalogoHeader",
+            "Como usar Catalogo y Recetas",
+            "A la izquierda registre nuevos productos o retire los que ya no fabrique. "
+            "A la derecha arme la receta de cada producto agregando ingredientes directos o preparaciones previas.",
             "HashMap de Productos + Arbol N-ario de Recetas",
             "Los productos y codigos se indexan en Designar::HashMap (O(1)) con validacion temprana de duplicados. "
             "Cada receta se modela como un arbol jerarquico Designar::MTreeNode<ElementoReceta>."
@@ -1374,15 +1523,18 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipAltaProd",
-                         "Validacion Temprana en HashMap O(1)",
-                         "Mientras escribe el codigo, sistema.existeProducto(sku) verifica colisiones en O(1) "
-                         "antes de permitir el alta.");
+        iconoAyudaDual("##TipAltaProd",
+                       "Crear un Nuevo Producto",
+                       "Asigne un codigo unico (ej. PAN-GOL-001), nombre, tipo de masa, hidratacion, tiempos de horno, "
+                       "rendimiento y fecha de vencimiento. Si el codigo ya existe, el sistema avisara antes de guardar.",
+                       "Validacion Temprana en HashMap O(1)",
+                       "Mientras escribe el codigo, sistema.existeProducto(sku) verifica colisiones en O(1) "
+                       "antes de permitir el alta.");
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.56f);
-        ImGui::InputText("Codigo (ej. PAN-GOL-001)", nuevoSku, sizeof(nuevoSku));
+        campoTextoAntes("Codigo (ej. PAN-GOL-001)", "##NuevoSkuProd", nuevoSku, sizeof(nuevoSku),
+                        std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.44f));
         std::string skuStr = recortarEspacios(std::string(nuevoSku));
         bool skuDuplicado = !skuStr.empty() && sistema.existeProducto(skuStr);
         if (skuDuplicado)
@@ -1392,9 +1544,10 @@ namespace
         }
 
         ImGui::BeginDisabled(skuDuplicado);
-        ImGui::InputText("Nombre del Producto", nuevoNombre, sizeof(nuevoNombre));
-        ImGui::Combo("Tipo de Masa", &idxMasa, tiposMasa, 6);
-        ImGui::PopItemWidth();
+        campoTextoAntes("Nombre del Producto", "##NuevoNomProd", nuevoNombre, sizeof(nuevoNombre),
+                        std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.52f));
+        campoComboAntes("Tipo de Masa", "##NuevoTipoMasa", &idxMasa, tiposMasa, 6,
+                        std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.56f));
 
         ImGui::Spacing();
         sliderStitch("##SliderHidratacion", "% Hidratacion", &hidratacion, 30.0f, 90.0f, " %", 1);
@@ -1410,39 +1563,43 @@ namespace
         {
             ImGui::PopFont();
         }
-        ImGui::PushItemWidth(7.2f * em);
-        ImGui::InputInt("Ferm. (min)", &tiempoFerm);
+        campoEnteroAntes("Ferm. (min)", "##FermMin", &tiempoFerm, 5.8f * em);
         tiempoFerm = std::clamp(tiempoFerm, 0, 10080);
         ImGui::SameLine();
-        ImGui::InputFloat("Temp Ferm (\xC2\xB0""C)", &tempFerm, 0.5f, 2.0f, "%.1f");
+        campoDecimalAntes("Temp Ferm (\xC2\xB0""C)", "##TempFerm", &tempFerm, 5.8f * em, 0.5f, 2.0f, "%.1f");
         if (!std::isfinite(tempFerm)) tempFerm = 28.0f;
         tempFerm = std::clamp(tempFerm, -20.0f, 60.0f);
-        ImGui::InputInt("Horn. (min)", &tiempoHorn);
+        campoEnteroAntes("Horn. (min)", "##HornMin", &tiempoHorn, 5.8f * em);
         tiempoHorn = std::clamp(tiempoHorn, 0, 1440);
         ImGui::SameLine();
-        ImGui::InputInt("Temp Horn (\xC2\xB0""C)", &tempHorn);
+        campoEnteroAntes("Temp Horn (\xC2\xB0""C)", "##TempHorn", &tempHorn, 5.8f * em);
         tempHorn = std::clamp(tempHorn, 0, 400);
-        ImGui::PopItemWidth();
         terminarCajaSuave();
 
         ImGui::Spacing();
         sliderStitch("##SliderRendimiento", "Rendimiento de Masa", &rendimiento, 0.50f, 1.00f, "", 2);
         ImGui::Spacing();
-        ImGui::PushItemWidth(7.2f * em);
-        ImGui::InputFloat("Precio ($)", &costo, 0.25f, 1.0f, "%.2f");
+        campoDecimalAntes("Precio ($)", "##PrecioProd", &costo, 5.8f * em, 0.25f, 1.0f, "%.2f");
         if (!std::isfinite(costo)) costo = 0.0f;
         costo = std::clamp(costo, 0.0f, 100000.0f);
         ImGui::SameLine();
-        ImGui::InputInt("Stock Inicial", &stockAct);
+        campoEnteroAntes("Stock Inicial", "##StockIniProd", &stockAct, 6.2f * em);
         stockAct = std::clamp(stockAct, 0, 1000000);
-        ImGui::InputInt("Stock Min.", &stockMin);
+        campoEnteroAntes("Stock Min.", "##StockMinProd", &stockMin, 6.2f * em);
         stockMin = std::clamp(stockMin, 0, 1000000);
-        ImGui::InputInt("Dia Venc.", &diaVenc, 0, 0);
+        etiquetarCampo("Vencimiento (D/M/A)");
+        ImGui::SetNextItemWidth(3.2f * em);
+        ImGui::InputInt("##DiaVencProd", &diaVenc, 0, 0);
         ImGui::SameLine();
-        ImGui::InputInt("Mes", &mesVenc, 0, 0);
+        ImGui::TextUnformatted("/");
         ImGui::SameLine();
-        ImGui::InputInt("Anio", &anioVenc, 0, 0);
-        ImGui::PopItemWidth();
+        ImGui::SetNextItemWidth(3.2f * em);
+        ImGui::InputInt("##MesVencProd", &mesVenc, 0, 0);
+        ImGui::SameLine();
+        ImGui::TextUnformatted("/");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(4.5f * em);
+        ImGui::InputInt("##AnioVencProd", &anioVenc, 0, 0);
 
         ImGui::Spacing();
         if (botonPrimario("Guardar Producto", ImVec2(ImGui::GetContentRegionAvail().x * 0.64f, 0.0f)))
@@ -1511,9 +1668,12 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipBajaProd",
-                         "Eliminacion en HashMap O(1)",
-                         "sistema.eliminarProducto(sku) y sistema.eliminarReceta(sku) remueven ambas entradas en O(1) promedio.");
+        iconoAyudaDual("##TipBajaProd",
+                       "Retirar Producto",
+                       "Seleccione el producto en la lista desplegable y presione 'Eliminar' para quitarlo del catalogo "
+                       "de ventas y borrar tambien su receta asociada.",
+                       "Eliminacion en HashMap O(1)",
+                       "sistema.eliminarProducto(sku) y sistema.eliminarReceta(sku) remueven ambas entradas en O(1) promedio.");
 
         if (productos.is_empty())
         {
@@ -1583,10 +1743,13 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipConstructorRec",
-                         "Arbol N-ario (Designar::MTreeNode<ElementoReceta>)",
-                         "Las preparaciones intermedias crean nodos internos y los ingredientes forman hojas. "
-                         "Las proporciones se escalan por rendimiento en el recorrido DFS.");
+        iconoAyudaDual("##TipConstructorRec",
+                       "Como armar una Receta",
+                       "Elija el producto destino, agregue ingredientes o preparaciones intermedias (como relleno o prefermento) "
+                       "indicando cantidades por cada kilogramo de masa, y pulse 'Guardar Receta en Sistema'.",
+                       "Arbol N-ario (Designar::MTreeNode<ElementoReceta>)",
+                       "Las preparaciones intermedias crean nodos internos y los ingredientes forman hojas. "
+                       "Las proporciones se escalan por rendimiento en el recorrido DFS.");
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -1608,8 +1771,8 @@ namespace
                           idxProductoReceta + 1, prodRec->getSKU().c_str(), prodRec->getNombre().c_str(),
                           sistema.existeReceta(prodRec->getSKU()) ? "Configurada" : "Sin receta");
 
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.72f);
-            if (ImGui::BeginCombo("Producto Destino", previewRec))
+            if (comenzarComboAntes("Producto Destino", "##ProdDestinoReceta", previewRec,
+                                   std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.58f)))
             {
                 for (Designar::nat_t i = 0; i < productos.size(); ++i)
                 {
@@ -1668,8 +1831,7 @@ namespace
 
             ImGui::Spacing();
             comenzarCajaSuave("##BoxAddIng");
-            ImGui::SetNextItemWidth(10.0f * em);
-            if (ImGui::InputText("Codigo Componente", ingSku, sizeof(ingSku)))
+            if (campoTextoAntes("Codigo", "##IngSku", ingSku, sizeof(ingSku), 8.8f * em))
             {
                 std::string s(ingSku);
                 if (sistema.obtenerCatalogoNombresSKU().has(s))
@@ -1678,14 +1840,11 @@ namespace
                 }
             }
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(13.5f * em);
-            ImGui::InputText("Nombre Ingrediente", ingNombre, sizeof(ingNombre));
+            campoTextoAntes("Nombre", "##IngNombre", ingNombre, sizeof(ingNombre), 11.5f * em);
 
-            ImGui::SetNextItemWidth(6.8f * em);
-            ImGui::InputFloat("Cant./kg", &ingCantidad, 0.05f, 0.1f, "%.3f");
+            campoDecimalAntes("Cant./kg", "##IngCant", &ingCantidad, 6.2f * em, 0.05f, 0.1f, "%.3f");
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(4.0f * em);
-            ImGui::InputText("Unid.", ingUnidad, sizeof(ingUnidad));
+            campoTextoAntes("Unid.", "##IngUnid", ingUnidad, sizeof(ingUnidad), 3.6f * em);
             ImGui::SameLine();
             ImGui::Checkbox("Es preparacion intermedia", &ingEsSubproducto);
 
@@ -1710,8 +1869,9 @@ namespace
                 {
                     idxPadreReceta = 0;
                 }
-                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.56f);
-                if (ImGui::BeginCombo("Pertenece a", labelsPadres[static_cast<size_t>(idxPadreReceta)].c_str()))
+                if (comenzarComboAntes("Pertenece a", "##PadreReceta",
+                                       labelsPadres[static_cast<size_t>(idxPadreReceta)].c_str(),
+                                       std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.44f)))
                 {
                     for (size_t pIdx = 0; pIdx < labelsPadres.size(); ++pIdx)
                     {
@@ -1994,6 +2154,9 @@ namespace
             "Cocina y Orden de Produccion",
             "Calcule las materias primas exactas segun el peso del lote y confirme el envio al obrador.",
             "##TipCocinaHeader",
+            "Como usar Cocina y Produccion",
+            "Seleccione el producto y los kilogramos del lote para calcular los ingredientes exactos ya ajustados "
+            "por merma de horneado. Pulse 'Confirmar Orden de Produccion' para enviar a cocina y abrir un lote.",
             "Flujo Hash O(1) -> Explosion DFS MTreeNode O(n) -> Kardex AVL + Lote SLList",
             "Localiza la receta en HashMap O(1), ejecuta un recorrido en profundidad (DFS) sobre Designar::MTreeNode "
             "ajustando por rendimiento de masa, y al confirmar registra egresos en AVLTree y un lote en SLList."
@@ -2007,8 +2170,8 @@ namespace
         if (!productos.is_empty())
         {
             std::string previewProd = std::string(skuReceta) + " - " + sistema.obtenerNombreSKU(skuReceta);
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.36f);
-            if (ImGui::BeginCombo("Producto", previewProd.c_str()))
+            if (comenzarComboAntes("Producto", "##ProdCocina", previewProd.c_str(),
+                                   std::min(20.0f * em, ImGui::GetContentRegionAvail().x * 0.28f)))
             {
                 for (Designar::nat_t i = 0; i < productos.size(); ++i)
                 {
@@ -2032,11 +2195,11 @@ namespace
             ImGui::SameLine();
         }
 
-        ImGui::SetNextItemWidth(8.5f * em);
-        ImGui::InputText("Codigo", skuReceta, sizeof(skuReceta));
+        const bool calcularPorEnter = campoTextoAntes(
+            "Codigo", "##CodCocina", skuReceta, sizeof(skuReceta), 7.8f * em, ImGuiInputTextFlags_EnterReturnsTrue
+        );
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(7.0f * em);
-        ImGui::InputFloat("Lote (kg)", &cantidadKg, 1.0f, 5.0f, "%.2f");
+        campoDecimalAntes("Lote (kg)", "##LoteKgCocina", &cantidadKg, 6.2f * em, 1.0f, 5.0f, "%.2f");
         if (!std::isfinite(cantidadKg))
         {
             cantidadKg = 1.0f;
@@ -2044,7 +2207,7 @@ namespace
         cantidadKg = std::clamp(cantidadKg, 0.1f, 10000.0f);
 
         ImGui::SameLine();
-        if (botonSecundario("Calcular Insumos") || !pedidoProcesado)
+        if (botonSecundario("Calcular Insumos") || calcularPorEnter || !pedidoProcesado)
         {
             insumosResultantes = Designar::DynArray<ElementoReceta>();
             ultimoSkuCalculado = recortarEspacios(std::string(skuReceta));
@@ -2106,10 +2269,13 @@ namespace
             }
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipConfirmarCocina",
-                         "Orquestacion Multi-Estructura",
-                         "sistema.procesarPedidoProduccion() ejecuta DFS sobre MTreeNode, genera MovimientoKardex "
-                         "en AVLTree, incrementa stock en HashMap y registra un LoteProduccion en SLList.");
+        iconoAyudaDual("##TipConfirmarCocina",
+                       "Confirmar Orden al Obrador",
+                       "Al confirmar: se descuentan las materias primas en el historial de inventario, aumenta el stock "
+                       "del producto terminado y se crea un nuevo lote para registrar su trazabilidad.",
+                       "Orquestacion Multi-Estructura",
+                       "sistema.procesarPedidoProduccion() ejecuta DFS sobre MTreeNode, genera MovimientoKardex "
+                       "en AVLTree, incrementa stock en HashMap y registra un LoteProduccion en SLList.");
 
         if (!mensajeOrden.empty())
         {
@@ -2147,9 +2313,12 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipArbolReceta",
-                         "Arbol General Designar::MTreeNode",
-                         "Visualizacion recursiva de nodo raiz (producto), nodos intermedios (sub-recetas) y hojas (insumos).");
+        iconoAyudaDual("##TipArbolReceta",
+                       "Estructura de la Receta",
+                       "Muestra paso a paso como se compone el producto: desde la receta principal hasta las preparaciones "
+                       "intermedias y sus ingredientes basicos con sus proporciones por kilo.",
+                       "Arbol General Designar::MTreeNode",
+                       "Visualizacion recursiva de nodo raiz (producto), nodos intermedios (sub-recetas) y hojas (insumos).");
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -2173,10 +2342,13 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipInsumosDFS",
-                         "Consolidacion DFS + Resolucion de Nombres O(1)",
-                         "Recorrido en profundidad (DFS) acumula ingredientes repetidos y resuelve cada nombre "
-                         "desde catalogoNombresSKU (HashMap) en O(1).");
+        iconoAyudaDual("##TipInsumosDFS",
+                       "Lista Total para Pesaje",
+                       "Suma todos los ingredientes necesarios para el lote solicitado (agrupando ingredientes repetidos entre "
+                       "masa y relleno) y compensa automaticamente la merma de coccion.",
+                       "Consolidacion DFS + Resolucion de Nombres O(1)",
+                       "Recorrido en profundidad (DFS) acumula ingredientes repetidos y resuelve cada nombre "
+                       "desde catalogoNombresSKU (HashMap) en O(1).");
         ImGui::Spacing();
 
         comenzarCajaSuave("##BoxResumenCocina");
@@ -2278,6 +2450,9 @@ namespace
             "Trazabilidad de Lotes y Control de Vencimientos",
             "Auditoria cronologica de horneadas activas y rotacion prioritaria de insumos por fecha de vencimiento.",
             "##TipLotesPerHeader",
+            "Como usar Lotes y Perecederos",
+            "En la izquierda anote las etapas de cada lote (amasado, fermentacion, horneado). "
+            "En la derecha controle los insumos perecederos para usar primero los que vencen antes.",
             "Lista Enlazada (SLList) + Monticulo Min-Heap FEFO (DynHeap)",
             "Cada lote registra eventos en una Designar::SLList (insercion O(1)). "
             "Los insumos perecederos se gestionan en Designar::DynHeap (Min-Heap) bajo politica FEFO "
@@ -2307,9 +2482,12 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipSLList",
-                         "Designar::SLList<EventoTrazabilidad>",
-                         "Los eventos de auditoria se anexan al final de una lista simplemente enlazada en tiempo O(1).");
+        iconoAyudaDual("##TipSLList",
+                       "Bitacora del Lote",
+                       "Elija un lote activo y registre cada etapa de elaboracion (ej. Horneado, Control de Calidad) "
+                       "junto con el responsable para mantener la trazabilidad sanitaria en orden cronologico.",
+                       "Designar::SLList<EventoTrazabilidad>",
+                       "Los eventos de auditoria se anexan al final de una lista simplemente enlazada en tiempo O(1).");
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -2328,8 +2506,8 @@ namespace
                           idxLoteSeleccionado + 1, lote.getCodigoLote().c_str(),
                           nomProdLote.c_str(), lote.getCodigoSKU().c_str());
 
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.80f);
-            if (ImGui::BeginCombo("Lote Activo", previewLote))
+            if (comenzarComboAntes("Lote Activo", "##LoteActivo", previewLote,
+                                   std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.72f)))
             {
                 for (Designar::nat_t i = 0; i < lotes.size(); ++i)
                 {
@@ -2420,15 +2598,16 @@ namespace
             {
                 ImGui::PopFont();
             }
-            ImGui::SetNextItemWidth(10.0f * em);
-            ImGui::InputText("Etapa", etapaInput, sizeof(etapaInput));
+            campoTextoAntes("Etapa", "##EtapaLote", etapaInput, sizeof(etapaInput), 9.0f * em);
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(12.0f * em);
-            ImGui::InputText("Responsable", respInput, sizeof(respInput));
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.65f);
-            ImGui::InputText("Detalle", descInput, sizeof(descInput));
+            campoTextoAntes("Responsable", "##RespLote", respInput, sizeof(respInput), 10.5f * em);
+            const bool registrarEtapaEnter = campoTextoAntes(
+                "Detalle", "##DetalleLote", descInput, sizeof(descInput),
+                std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.56f),
+                ImGuiInputTextFlags_EnterReturnsTrue
+            );
             ImGui::SameLine();
-            if (botonPrimario("+ Registrar Etapa"))
+            if (botonPrimario("+ Registrar Etapa") || registrarEtapaEnter)
             {
                 const std::string sEtapa = recortarEspacios(std::string(etapaInput));
                 const std::string sDesc  = recortarEspacios(std::string(descInput));
@@ -2474,10 +2653,13 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipMinHeap",
-                         "Cola de Prioridad Min-Heap FEFO (Designar::DynHeap)",
-                         "Ordena automaticamente los insumos por fecha de vencimiento mas temprana. "
-                         "top() consulta el proximo a caducar en O(1) y get() lo despacha en O(log n).");
+        iconoAyudaDual("##TipMinHeap",
+                       "Prioridad por Fecha de Vencimiento",
+                       "Muestra siempre arriba el insumo con fecha de vencimiento mas cercana para evitar desperdicios. "
+                       "Use 'Despachar a Produccion' al retirarlo de almacenes o agregue nuevas entradas abajo.",
+                       "Cola de Prioridad Min-Heap FEFO (Designar::DynHeap)",
+                       "Ordena automaticamente los insumos por fecha de vencimiento mas temprana. "
+                       "top() consulta el proximo a caducar en O(1) y get() lo despacha en O(log n).");
         ImGui::SameLine();
         ImGui::TextColored(Paleta::TEXTO_SUAVE, "  Rotacion por fecha de expiracion");
         ImGui::Separator();
@@ -2528,29 +2710,30 @@ namespace
         {
             ImGui::PopFont();
         }
-        ImGui::SetNextItemWidth(8.2f * em);
-        ImGui::InputText("Codigo##Per", skuPer, sizeof(skuPer));
+        campoTextoAntes("Codigo", "##Per", skuPer, sizeof(skuPer), 7.6f * em);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(12.0f * em);
-        ImGui::InputText("Nombre##Per", nomPer, sizeof(nomPer));
+        campoTextoAntes("Nombre", "##NomPer", nomPer, sizeof(nomPer), 10.5f * em);
 
-        ImGui::SetNextItemWidth(5.2f * em);
-        ImGui::InputInt("Cant.", &stockPer);
+        campoEnteroAntes("Cant.", "##CantPer", &stockPer, 5.0f * em);
         stockPer = std::clamp(stockPer, 0, 1000000);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(5.2f * em);
-        ImGui::InputFloat("Costo($)", &costoPer, 0.5f, 1.0f, "%.2f");
+        campoDecimalAntes("Costo($)", "##CostoPer", &costoPer, 5.0f * em, 0.5f, 1.0f, "%.2f");
         if (!std::isfinite(costoPer)) costoPer = 0.0f;
         costoPer = std::clamp(costoPer, 0.0f, 100000.0f);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(3.2f * em);
+        etiquetarCampo("Venc.");
+        ImGui::SetNextItemWidth(3.0f * em);
         ImGui::InputInt("##dPer", &diaPer, 0, 0);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(3.2f * em);
+        ImGui::TextUnformatted("/");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(3.0f * em);
         ImGui::InputInt("##mPer", &mesPer, 0, 0);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(4.5f * em);
-        ImGui::InputInt("Venc.##aPer", &anioPer, 0, 0);
+        ImGui::TextUnformatted("/");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(4.2f * em);
+        ImGui::InputInt("##aPer", &anioPer, 0, 0);
 
         if (botonPrimario("+ Ingresar Insumo a Control"))
         {
@@ -2744,6 +2927,9 @@ namespace
             "Kardex de Inventario y Movimientos",
             "Registro cronologico de entradas de compra, consumos de obrador, ajustes y ventas.",
             "##TipKardexHeader",
+            "Como usar el Kardex de Inventario",
+            "Consulte todas las entradas, consumos de cocina y ventas en caja filtrando por rango de fechas, tipo "
+            "o nombre del insumo. En la parte inferior puede anotar compras nuevas o ajustes de inventario.",
             "Arbol Binario Auto-Balanceado (Designar::AVLTree<MovimientoKardex>)",
             "Cada movimiento se inserta en O(log n) ordenado por fecha e idMovimiento secuencial. "
             "Las consultas por rango usan recorrido in-order acotado en O(log n + k)."
@@ -2758,9 +2944,12 @@ namespace
             dibujarPill("Revision de Balanceo Requerida", Paleta::ERROR_FONDO, Paleta::ERROR_TEXTO, g_fuentes.pequenaBold, true);
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipVerifyAVL",
-                         "Verificacion de Invariante AVLTree::verify()",
-                         "Comprueba en tiempo real que la diferencia de alturas en todo subarbol de Designar::AVLTree sea <= 1.");
+        iconoAyudaDual("##TipVerifyAVL",
+                       "Estado del Registro Historico",
+                       "Confirma que el historial cronologico de movimientos esta integro y ordenado correctamente "
+                       "para consultas rapidas por fecha.",
+                       "Verificacion de Invariante AVLTree::verify()",
+                       "Comprueba en tiempo real que la diferencia de alturas en todo subarbol de Designar::AVLTree sea <= 1.");
         ImGui::SameLine();
         char lblTotalMov[48];
         std::snprintf(lblTotalMov, sizeof(lblTotalMov), "%zu Movimientos Activos", totalReg);
@@ -2836,7 +3025,8 @@ namespace
         std::snprintf(s4, sizeof(s4), "%d ventas en caja", cntVentas);
 
         dibujarTarjetaKPI("KpiKardex1", anchoKpi, "Movimientos Mostrados", v1, s1, Paleta::TEXTO,
-                          "Consulta In-Order Acotada", "KardexInventario::consultarPorRangoFechas() en O(log n + k).");
+                          "Consulta In-Order Acotada", "KardexInventario::consultarPorRangoFechas() en O(log n + k).",
+                          "Resumen de Movimientos", "Indica cuantos registros coinciden con el rango de fechas y filtros seleccionados.");
         ImGui::SameLine();
         dibujarTarjetaKPI("KpiKardex2", anchoKpi, "Ingresos Registrados", v2, s2, Paleta::EXITO_TEXTO);
         ImGui::SameLine();
@@ -2848,6 +3038,7 @@ namespace
         const float em = ImGui::GetFontSize();
 
         comenzarTarjeta("CardTablaKardex", ImVec2(0.0f, 0.0f), false);
+        ImGui::AlignTextToFramePadding();
         ImGui::TextColored(Paleta::TEXTO_SUAVE, "Desde:"); ImGui::SameLine();
         ImGui::SetNextItemWidth(3.0f * em); ImGui::InputInt("##dIni", &dIni, 0, 0); ImGui::SameLine();
         ImGui::TextUnformatted("/"); ImGui::SameLine();
@@ -2875,9 +3066,12 @@ namespace
         ImGui::SetNextItemWidth(10.0f * em);
         ImGui::InputTextWithHint("##FiltroTxt", "Buscar codigo o insumo...", filtroTexto, sizeof(filtroTexto));
         ImGui::SameLine();
-        iconoInfoTecnica("##TipFiltroKardex",
-                         "Recorrido Acotado por Rango O(log n + k)",
-                         "El rango de fechas poda ramas fuera de [fechaInicio, fechaFin] directamente en el AVLTree.");
+        iconoAyudaDual("##TipFiltroKardex",
+                       "Filtros de Busqueda",
+                       "Escriba fechas Desde/Hasta validas, elija un tipo de movimiento o busque por nombre/codigo. "
+                       "Presione 'Ver Todo' para restablecer el rango completo.",
+                       "Recorrido Acotado por Rango O(log n + k)",
+                       "El rango de fechas poda ramas fuera de [fechaInicio, fechaFin] directamente en el AVLTree.");
 
         if (!fechasFiltroValidas)
         {
@@ -2988,28 +3182,28 @@ namespace
             ImGui::PopFont();
         }
         ImGui::SameLine();
-        iconoInfoTecnica("##TipManualKardex",
-                         "Insercion AVLTree O(log n) + Sincronizacion HashMap O(1)",
-                         "Inserta el movimiento en el Arbol AVL, actualiza el diccionario SKU->Nombre y, si es compra de un producto, "
-                         "suma existencias en HashMap antes de guardar JSON.");
+        iconoAyudaDual("##TipManualKardex",
+                       "Anotar Compra o Ajuste",
+                       "Ingrese el codigo del insumo o producto, la cantidad recibida y una breve descripcion. "
+                       "Si es una compra de un producto existente, tambien aumenta su stock para ventas.",
+                       "Insercion AVLTree O(log n) + Sincronizacion HashMap O(1)",
+                       "Inserta el movimiento en el Arbol AVL, actualiza el diccionario SKU->Nombre y, si es compra de un producto, "
+                       "suma existencias en HashMap antes de guardar JSON.");
 
-        ImGui::SetNextItemWidth(7.8f * em);
-        ImGui::InputText("Codigo##Mov", movSku, sizeof(movSku));
+        campoTextoAntes("Codigo", "##Mov", movSku, sizeof(movSku), 7.4f * em);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(10.5f * em);
-        ImGui::InputText("Nombre (si es nuevo)##Mov", movNombre, sizeof(movNombre));
+        campoTextoAntes("Nombre (si es nuevo)", "##NomMov", movNombre, sizeof(movNombre), 9.5f * em);
         ImGui::SameLine();
         const char* tiposMov[] = {"Entrada (Compra)", "Ajuste (Inventario)"};
-        ImGui::SetNextItemWidth(9.2f * em);
-        ImGui::Combo("Tipo##Mov", &movTipoIdx, tiposMov, 2);
+        campoComboAntes("Tipo", "##TipoMov", &movTipoIdx, tiposMov, 2, 9.0f * em);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(5.8f * em);
-        ImGui::InputFloat("Cant.##Mov", &movCant, 1.0f, 5.0f, "%.2f");
+        campoDecimalAntes("Cant.", "##CantMov", &movCant, 5.4f * em, 1.0f, 5.0f, "%.2f");
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(13.5f * em);
-        ImGui::InputText("Concepto##Mov", movDesc, sizeof(movDesc));
+        const bool registrarMovEnter = campoTextoAntes(
+            "Concepto", "##DescMov", movDesc, sizeof(movDesc), 12.0f * em, ImGuiInputTextFlags_EnterReturnsTrue
+        );
         ImGui::SameLine();
-        if (botonPrimario("+ Registrar Movimiento"))
+        if (botonPrimario("+ Registrar Movimiento") || registrarMovEnter)
         {
             std::string sSku  = recortarEspacios(std::string(movSku));
             std::string sNom  = recortarEspacios(std::string(movNombre));
@@ -3206,7 +3400,7 @@ namespace
         {
             ImGui::PushFont(g_fuentes.pequenaBold);
         }
-        ImGui::TextColored(Paleta::TEXTO, "Tiempos de Procesamiento (\xC2\xB5s)  |  Muestra n = %d", tamanoObjetivo);
+        ImGui::TextColored(Paleta::TEXTO, "Tiempos de Procesamiento (ms)  |  Muestra n = %d", tamanoObjetivo);
         if (g_fuentes.pequenaBold != nullptr)
         {
             ImGui::PopFont();
@@ -3262,7 +3456,7 @@ namespace
         ImGui::InvisibleButton("##LienzoGraficoBench", ImVec2(anchoCanvas, altoCanvas));
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const float padLeft   = 3.4f * em;
+        const float padLeft   = 3.8f * em;
         const float padRight  = 10.0f;
         const float padTop    = 1.4f * em;
         const float padBottom = 1.6f * em;
@@ -3285,7 +3479,7 @@ namespace
             dl->AddLine(ImVec2(x0, yLine), ImVec2(x1, yLine),
                         ImGui::ColorConvertFloat4ToU32(Paleta::BORDE), 1.0f);
             char lblY[24];
-            std::snprintf(lblY, sizeof(lblY), "%.1f", maxValor * static_cast<double>(frac));
+            std::snprintf(lblY, sizeof(lblY), "%.3f", maxValor * US_A_MS * static_cast<double>(frac));
             const ImVec2 tSz = fPeq->CalcTextSizeA(fSz, FLT_MAX, 0.0f, lblY);
             dl->AddText(fPeq, fSz, ImVec2(x0 - tSz.x - 6.0f, yLine - tSz.y * 0.5f),
                         ImGui::ColorConvertFloat4ToU32(Paleta::TEXTO_SUAVE), lblY);
@@ -3323,7 +3517,7 @@ namespace
                                   ImGui::ColorConvertFloat4ToU32(coloresBarra[a]), 4.0f, ImDrawFlags_RoundCornersTop);
 
                 char valTxt[24];
-                std::snprintf(valTxt, sizeof(valTxt), "%.1f", grupos[g].prom[a]);
+                std::snprintf(valTxt, sizeof(valTxt), "%.3f", grupos[g].prom[a] * US_A_MS);
                 const ImVec2 vSz = fPeq->CalcTextSizeA(fSz * 0.92f, FLT_MAX, 0.0f, valTxt);
                 dl->AddText(fPeq, fSz * 0.92f,
                             ImVec2(bx0 + (barW - vSz.x) * 0.5f, by0 - vSz.y - 2.0f),
@@ -3339,8 +3533,10 @@ namespace
                                   Bakery::nombreAlgoritmo(algosRef[a]).c_str(),
                                   Bakery::nombreEstadoLista(grupos[g].estado).c_str());
                     std::snprintf(tipDet, sizeof(tipDet),
-                                  "Prom: %.2f us | Min: %.2f us | Max: %.2f us\n%s",
-                                  grupos[g].prom[a], grupos[g].min[a], grupos[g].max[a],
+                                  "Prom: %.4f ms | Min: %.4f ms | Max: %.4f ms\n%s",
+                                  grupos[g].prom[a] * US_A_MS,
+                                  grupos[g].min[a] * US_A_MS,
+                                  grupos[g].max[a] * US_A_MS,
                                   detalleTecnicoMetodo(algosRef[a]));
                     mostrarTooltipTecnico(tipTit, tipDet);
                 }
@@ -3349,7 +3545,7 @@ namespace
         terminarCajaSuave();
     }
 
-    void renderPestanaPlanificacionYBenchmark(SistemaPanaderia& sistema)
+    void renderPestanaPlanificacion(SistemaPanaderia& sistema)
     {
         static Designar::DynArray<Bakery::TareaProduccion> jornada;
         static bool jornadaInicializada = false;
@@ -3357,6 +3553,7 @@ namespace
         static int idxAlgoPlan = 0;
         static int ultimoIdxCriterioPlan = -1;
         static int ultimoIdxAlgoPlan = -1;
+        static bool ordenDescendente = false;
         static double ultimoTiempoPlanUs = 0.0;
         static bool mostrarNuevaOrden = false;
         static Designar::rng_t rngDesorden(20261127ULL);
@@ -3372,15 +3569,6 @@ namespace
         static int idxPrioNueva = 0;
         static std::string msgNuevaTarea;
         static bool exitoNuevaTarea = true;
-
-        static const int TAMANOS_BENCH[] = {20, 50, 100, 500, 1000};
-        static const char* LABELS_TAMANOS[] = {"20 ordenes", "50 ordenes", "100 ordenes", "500 ordenes", "1000 ordenes"};
-        static int idxTamBench = 2;
-        static int idxCriterioBench = 0;
-        static int repsBench = 15;
-        static Designar::DynArray<Bakery::ResultadoBenchmark> resultadosBench;
-        static bool benchInicializado = false;
-        static int ultimoTamGrafico = 100;
 
         const char* labelsCriterios[] = {
             "Hora de Entrega (Ascendente)",
@@ -3403,54 +3591,80 @@ namespace
             Bakery::AlgoritmoOrdenamiento::QUICK_SORT
         };
 
+        auto direccionNaturalCriterio = [](int idxCrit) -> bool {
+            return idxCrit == 1; // TIEMPO_PROCESO es descendente por defecto
+        };
+
+        auto aplicarOrdenJornada = [&](Bakery::CriterioOrdenamiento crit, Bakery::AlgoritmoOrdenamiento algo) -> double {
+            if (g_modoTecnico)
+            {
+                return Bakery::medirTiempoEjecucion(jornada, algo, crit);
+            }
+            Bakery::ordenarPlanificacion(jornada, crit);
+            return 0.0;
+        };
+
+        auto ordenarConDireccion = [&](int idxCrit, int idxAlgo, bool descendente) -> double {
+            const double tUs = aplicarOrdenJornada(criteriosEnum[idxCrit], algoritmosEnum[idxAlgo]);
+            if (descendente != direccionNaturalCriterio(idxCrit) && jornada.size() > 1)
+            {
+                Designar::nat_t l = 0;
+                Designar::nat_t r = jornada.size() - 1;
+                while (l < r)
+                {
+                    std::swap(jornada[l], jornada[r]);
+                    ++l;
+                    --r;
+                }
+            }
+            return tUs;
+        };
+
         if (!jornadaInicializada)
         {
             jornada = cargarJornadaInicial(sistema);
             jornadaInicializada = true;
+            ordenDescendente = direccionNaturalCriterio(idxCriterioPlan);
         }
 
-        const Bakery::CriterioOrdenamiento critPlan = criteriosEnum[idxCriterioPlan];
-        const Bakery::AlgoritmoOrdenamiento algoPlan = algoritmosEnum[idxAlgoPlan];
-
-        if (ultimoIdxCriterioPlan != idxCriterioPlan || ultimoIdxAlgoPlan != idxAlgoPlan)
+        if (ultimoIdxCriterioPlan != idxCriterioPlan)
         {
-            ultimoTiempoPlanUs = Bakery::medirTiempoEjecucion(jornada, algoPlan, critPlan);
+            ordenDescendente = direccionNaturalCriterio(idxCriterioPlan);
+            ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
             ultimoIdxCriterioPlan = idxCriterioPlan;
             ultimoIdxAlgoPlan = idxAlgoPlan;
         }
-
-        if (!benchInicializado)
+        else if (g_modoTecnico && ultimoIdxAlgoPlan != idxAlgoPlan)
         {
-            resultadosBench = Bakery::ejecutarBenchmarkCompleto(
-                TAMANOS_BENCH[idxTamBench], criteriosEnum[idxCriterioBench], repsBench
-            );
-            ultimoTamGrafico = TAMANOS_BENCH[idxTamBench];
-            benchInicializado = true;
+            ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
+            ultimoIdxAlgoPlan = idxAlgoPlan;
         }
 
         dibujarEncabezadoSeccion(
-            "Planificacion de Produccion y Rendimiento",
-            "Gestion de secuencia de horneado diario y evaluacion comparativa de tiempos de respuesta.",
-            "##TipPlanBenchHeader",
+            "Planificacion de Produccion",
+            "Organice la secuencia diaria de horneado segun hora de entrega, tiempo de proceso o prioridad.",
+            "##TipPlanHeader",
+            "Como usar la Planificacion Diaria",
+            "Elija el criterio por el que desea organizar las horneadas del dia o agregue nuevas ordenes con '+ Nueva Orden'. "
+            "Use 'Restablecer' para volver a la jornada base del dia.",
             "Designar::DynArray + Algoritmos de Ordenamiento + clock_t",
             "Las ordenes se almacenan en Designar::DynArray<TareaProduccion> y se ordenan mediante functores "
             "(CompararPorHoraEntrega, CompararPorTiempoProceso, CompararPorPrioridad). "
-            "Los tiempos se miden en microsegundos con Designar::clock_t::now()."
+            "En modo usuario usa InsertionSort por defecto; en --tecnico permite comparar algoritmos."
         );
         ImGui::Spacing();
 
         const float em = ImGui::GetFontSize();
-        const float anchoIzq = (ImGui::GetContentRegionAvail().x - 16.0f) * 0.48f;
 
         // ---------------------------------------------------------------------
-        // TARJETA IZQUIERDA: PLANIFICACION DE PRODUCCION
+        // TARJETA UNICA ANCHO COMPLETO: PLANIFICACION DE PRODUCCION
         // ---------------------------------------------------------------------
-        comenzarTarjeta("CardPlanificacion", ImVec2(anchoIzq, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar);
+        comenzarTarjeta("CardPlanificacion", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar);
         if (g_fuentes.subtitulo != nullptr)
         {
             ImGui::PushFont(g_fuentes.subtitulo);
         }
-        ImGui::TextColored(Paleta::TEXTO, "Planificacion de Produccion");
+        ImGui::TextColored(Paleta::TEXTO, "Secuencia Diaria de Horno");
         if (g_fuentes.subtitulo != nullptr)
         {
             ImGui::PopFont();
@@ -3468,27 +3682,32 @@ namespace
         ImGui::Spacing();
 
         comenzarCajaSuave("##BoxControlesPlan");
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.66f);
-        ImGui::Combo("Criterio", &idxCriterioPlan, labelsCriterios, 3);
+        campoComboAntes("Criterio", "##CriterioPlan", &idxCriterioPlan, labelsCriterios, 3,
+                        std::min(22.0f * em, ImGui::GetContentRegionAvail().x * 0.44f));
         ImGui::SameLine();
-        iconoInfoTecnica("##TipCritPlan",
-                         "Functores de Comparacion Dinamica",
-                         "CompararPorHoraEntrega (asc), CompararPorTiempoProceso (desc) y CompararPorPrioridad (asc) "
-                         "en include/CriteriosOrdenamiento.hpp.");
+        iconoAyudaDual("##TipCritPlan",
+                       "Criterios de Organizacion",
+                       "Hora de Entrega: atiende primero los pedidos mas tempranos.\n"
+                       "Tiempo de Proceso: inicia por los panes que requieren mas fermentacion/horno.\n"
+                       "Prioridad: prioriza los pedidos urgentes (1 Alta antes que 3 Baja).",
+                       "Functores de Comparacion Dinamica",
+                       "CompararPorHoraEntrega (asc), CompararPorTiempoProceso (desc) y CompararPorPrioridad (asc) "
+                       "en include/CriteriosOrdenamiento.hpp.");
 
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.66f);
-        ImGui::Combo("Metodo", &idxAlgoPlan, labelsMetodos, 3);
-        ImGui::SameLine();
-        iconoInfoTecnica("##TipAlgoPlan",
-                         "Algoritmo de Ordenamiento Seleccionado",
-                         detalleTecnicoMetodo(algoritmosEnum[idxAlgoPlan]));
+        if (g_modoTecnico)
+        {
+            campoComboAntes("Metodo", "##AlgoPlan", &idxAlgoPlan, labelsMetodos, 3,
+                            std::min(22.0f * em, ImGui::GetContentRegionAvail().x * 0.44f));
+            ImGui::SameLine();
+            iconoInfoTecnica("##TipAlgoPlan",
+                             "Algoritmo de Ordenamiento Seleccionado",
+                             detalleTecnicoMetodo(algoritmosEnum[idxAlgoPlan]));
+        }
 
         ImGui::Spacing();
         if (botonPrimario("Aplicar Orden"))
         {
-            ultimoTiempoPlanUs = Bakery::medirTiempoEjecucion(
-                jornada, algoritmosEnum[idxAlgoPlan], criteriosEnum[idxCriterioPlan]
-            );
+            ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
             ultimoIdxCriterioPlan = idxCriterioPlan;
             ultimoIdxAlgoPlan = idxAlgoPlan;
         }
@@ -3513,9 +3732,8 @@ namespace
         if (botonSecundario("Restablecer"))
         {
             jornada = cargarJornadaInicial(sistema);
-            ultimoTiempoPlanUs = Bakery::medirTiempoEjecucion(
-                jornada, algoritmosEnum[idxAlgoPlan], criteriosEnum[idxCriterioPlan]
-            );
+            ordenDescendente = direccionNaturalCriterio(idxCriterioPlan);
+            ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
             ultimoIdxCriterioPlan = idxCriterioPlan;
             ultimoIdxAlgoPlan = idxAlgoPlan;
         }
@@ -3524,17 +3742,30 @@ namespace
         ImGui::Spacing();
         if (ultimoTiempoPlanUs >= 0.0)
         {
-            char msgOrdenOk[160];
-            std::snprintf(msgOrdenOk, sizeof(msgOrdenOk),
-                          "Orden aplicado por %s en %.2f \xC2\xB5s",
-                          Bakery::nombreCriterio(criteriosEnum[idxCriterioPlan]).c_str(),
-                          ultimoTiempoPlanUs);
-            char tipOrdenTec[192];
-            std::snprintf(tipOrdenTec, sizeof(tipOrdenTec),
-                          "Ejecutado con %s sobre Designar::DynArray<TareaProduccion> (%zu elementos).",
-                          Bakery::nombreAlgoritmo(algoritmosEnum[idxAlgoPlan]).c_str(),
-                          jornada.size());
-            dibujarBannerEstado(msgOrdenOk, true, "Medicion Real en Microsegundos", tipOrdenTec);
+            const char* dirLabel = ordenDescendente ? "Descendente" : "Ascendente";
+            char msgOrdenOk[192];
+            if (g_modoTecnico)
+            {
+                std::snprintf(msgOrdenOk, sizeof(msgOrdenOk),
+                              "Orden aplicado por %s (%s) en %.4f ms",
+                              Bakery::nombreCriterio(criteriosEnum[idxCriterioPlan]).c_str(),
+                              dirLabel,
+                              ultimoTiempoPlanUs * US_A_MS);
+                char tipOrdenTec[192];
+                std::snprintf(tipOrdenTec, sizeof(tipOrdenTec),
+                              "Ejecutado con %s sobre Designar::DynArray<TareaProduccion> (%zu elementos).",
+                              Bakery::nombreAlgoritmo(algoritmosEnum[idxAlgoPlan]).c_str(),
+                              jornada.size());
+                dibujarBannerEstado(msgOrdenOk, true, "Medicion Real en Milisegundos", tipOrdenTec);
+            }
+            else
+            {
+                std::snprintf(msgOrdenOk, sizeof(msgOrdenOk),
+                              "Planificacion ordenada por %s (%s).",
+                              Bakery::nombreCriterio(criteriosEnum[idxCriterioPlan]).c_str(),
+                              dirLabel);
+                dibujarBannerEstado(msgOrdenOk, true);
+            }
         }
         else
         {
@@ -3570,8 +3801,8 @@ namespace
                     char previewProd[160];
                     std::snprintf(previewProd, sizeof(previewProd), "%s - %s",
                                   pActual->getSKU().c_str(), pActual->getNombre().c_str());
-                    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.72f);
-                    if (ImGui::BeginCombo("Producto##NuevoPlan", previewProd))
+                    if (comenzarComboAntes("Producto", "##NuevoPlan", previewProd,
+                                           std::min(24.0f * em, ImGui::GetContentRegionAvail().x * 0.62f)))
                     {
                         for (Designar::nat_t i = 0; i < productos.size(); ++i)
                         {
@@ -3593,22 +3824,19 @@ namespace
                 }
             }
 
-            ImGui::SetNextItemWidth(7.0f * em);
-            ImGui::InputText("Orden", nuevaOrdenId, sizeof(nuevaOrdenId));
+            campoTextoAntes("Orden", "##OrdenNewPlan", nuevaOrdenId, sizeof(nuevaOrdenId), 7.0f * em);
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(8.5f * em);
-            ImGui::InputText("Codigo##NewPlan", nuevaSkuManual, sizeof(nuevaSkuManual));
+            const bool agregarTareaEnter = campoTextoAntes(
+                "Codigo", "##NewPlan", nuevaSkuManual, sizeof(nuevaSkuManual), 8.5f * em, ImGuiInputTextFlags_EnterReturnsTrue
+            );
 
-            ImGui::SetNextItemWidth(3.6f * em);
-            ImGui::InputInt("Hora", &nuevaHora, 0, 0);
+            campoEnteroAntes("Hora", "##HoraNewPlan", &nuevaHora, 3.6f * em, 0, 0);
             nuevaHora = std::clamp(nuevaHora, 0, 23);
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(3.6f * em);
-            ImGui::InputInt("Min", &nuevoMinuto, 0, 0);
+            campoEnteroAntes("Min", "##MinNewPlan", &nuevoMinuto, 3.6f * em, 0, 0);
             nuevoMinuto = std::clamp(nuevoMinuto, 0, 59);
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(5.2f * em);
-            ImGui::InputInt("Dur.(m)", &nuevoTiempoProc, 5, 15);
+            campoEnteroAntes("Dur.(m)", "##DurNewPlan", &nuevoTiempoProc, 5.2f * em, 5, 15);
             if (nuevoTiempoProc < 1)
             {
                 nuevoTiempoProc = 1;
@@ -3616,13 +3844,11 @@ namespace
 
             const char* hornosOpc[] = {"Horno Rotativo", "Horno de Solera", "Horno de Conveccion"};
             const char* priosOpc[] = {"1 - Alta", "2 - Media", "3 - Baja"};
-            ImGui::SetNextItemWidth(9.8f * em);
-            ImGui::Combo("Horno", &idxHornoNuevo, hornosOpc, 3);
+            campoComboAntes("Horno", "##HornoNewPlan", &idxHornoNuevo, hornosOpc, 3, 9.8f * em);
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(6.8f * em);
-            ImGui::Combo("Prio.", &idxPrioNueva, priosOpc, 3);
+            campoComboAntes("Prio.", "##PrioNewPlan", &idxPrioNueva, priosOpc, 3, 6.8f * em);
 
-            if (botonPrimario("Agregar a Jornada"))
+            if (botonPrimario("Agregar a Jornada") || agregarTareaEnter)
             {
                 std::string sId  = recortarEspacios(std::string(nuevaOrdenId));
                 std::string sSku = recortarEspacios(std::string(nuevaSkuManual));
@@ -3637,8 +3863,8 @@ namespace
                         sId, sSku, nuevaHora * 60 + nuevoMinuto, nuevoTiempoProc,
                         hornosOpc[idxHornoNuevo], idxPrioNueva + 1
                     ));
-                    ultimoTiempoPlanUs = Bakery::medirTiempoEjecucion(
-                        jornada, algoritmosEnum[idxAlgoPlan], criteriosEnum[idxCriterioPlan]
+                    ultimoTiempoPlanUs = ordenarConDireccion(
+                        idxCriterioPlan, idxAlgoPlan, ordenDescendente
                     );
                     ultimoIdxCriterioPlan = idxCriterioPlan;
                     ultimoIdxAlgoPlan = idxAlgoPlan;
@@ -3661,22 +3887,58 @@ namespace
         }
 
         ImGui::Spacing();
+        if (g_fuentes.pequena != nullptr)
+        {
+            ImGui::PushFont(g_fuentes.pequena);
+        }
+        ImGui::TextColored(Paleta::TEXTO_SUAVE,
+                           "Consejo: haga clic en las cabeceras ENTREGA, PROCESO o PRIORIDAD para reordenar (ascendente/descendente).");
+        if (g_fuentes.pequena != nullptr)
+        {
+            ImGui::PopFont();
+        }
         const float altoTablaPlan = std::max(8.5f * em, ImGui::GetContentRegionAvail().y - 0.3f * em);
         if (ImGui::BeginTable("TablaPlanificacionCocina", 7,
                               ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg |
                               ImGuiTableFlags_NoBordersInBodyUntilResize |
                               ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
-                              ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
+                              ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable |
+                              ImGuiTableFlags_Sortable,
                               ImVec2(0.0f, altoTablaPlan)))
         {
-            ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 2.0f * em);
-            ImGui::TableSetupColumn("ID ORDEN", ImGuiTableColumnFlags_WidthFixed, 5.6f * em);
-            ImGui::TableSetupColumn("PRODUCTO Y CODIGO", ImGuiTableColumnFlags_WidthFixed, 14.5f * em);
-            ImGui::TableSetupColumn("ENTREGA", ImGuiTableColumnFlags_WidthFixed, 4.6f * em);
-            ImGui::TableSetupColumn("PROCESO", ImGuiTableColumnFlags_WidthFixed, 4.8f * em);
-            ImGui::TableSetupColumn("HORNO", ImGuiTableColumnFlags_WidthFixed, 9.0f * em);
-            ImGui::TableSetupColumn("PRIORIDAD", ImGuiTableColumnFlags_WidthFixed, 5.2f * em);
+            ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, 2.0f * em);
+            ImGui::TableSetupColumn("ID ORDEN", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, 5.6f * em);
+            ImGui::TableSetupColumn("PRODUCTO Y CODIGO", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, 14.5f * em);
+            ImGui::TableSetupColumn("ENTREGA",
+                                    ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortAscending,
+                                    5.4f * em, 0);
+            ImGui::TableSetupColumn("PROCESO",
+                                    ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending,
+                                    5.6f * em, 1);
+            ImGui::TableSetupColumn("HORNO", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, 9.0f * em);
+            ImGui::TableSetupColumn("PRIORIDAD",
+                                    ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortAscending,
+                                    6.0f * em, 2);
             ImGui::TableHeadersRow();
+
+            ImGuiTableSortSpecs* sortSpecs = ImGui::TableGetSortSpecs();
+            if (sortSpecs != nullptr && sortSpecs->SpecsDirty)
+            {
+                if (sortSpecs->SpecsCount > 0)
+                {
+                    const ImGuiTableColumnSortSpecs& spec = sortSpecs->Specs[0];
+                    const int colCrit = static_cast<int>(spec.ColumnUserID);
+                    if (colCrit >= 0 && colCrit <= 2)
+                    {
+                        idxCriterioPlan = colCrit;
+                        ordenDescendente = (spec.SortDirection == ImGuiSortDirection_Descending);
+                        ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
+                        ultimoIdxCriterioPlan = idxCriterioPlan;
+                        ultimoIdxAlgoPlan = idxAlgoPlan;
+                    }
+                }
+                sortSpecs->SpecsDirty = false;
+            }
 
             for (Designar::nat_t i = 0; i < jornada.size(); ++i)
             {
@@ -3728,11 +3990,59 @@ namespace
             ImGui::EndTable();
         }
         terminarTarjeta();
+    }
 
-        ImGui::SameLine();
+    // =========================================================================
+    // PESTANA 7: BENCHMARK COMPARATIVO DE ALGORITMOS (SOLO --tecnico)
+    // =========================================================================
+
+    void renderPestanaBenchmark()
+    {
+        static const int TAMANOS_BENCH[] = {20, 50, 100, 500, 1000};
+        static const char* LABELS_TAMANOS[] = {"20 ordenes", "50 ordenes", "100 ordenes", "500 ordenes", "1000 ordenes"};
+        static int idxTamBench = 2;
+        static int idxCriterioBench = 0;
+        static int repsBench = 15;
+        static Designar::DynArray<Bakery::ResultadoBenchmark> resultadosBench;
+        static bool benchInicializado = false;
+        static int ultimoTamGrafico = 100;
+
+        const char* labelsCriterios[] = {
+            "Hora de Entrega (Ascendente)",
+            "Tiempo de Proceso (Descendente)",
+            "Prioridad (1 Alta a 3 Baja)"
+        };
+        const Bakery::CriterioOrdenamiento criteriosEnum[] = {
+            Bakery::CriterioOrdenamiento::HORA_ENTREGA,
+            Bakery::CriterioOrdenamiento::TIEMPO_PROCESO,
+            Bakery::CriterioOrdenamiento::PRIORIDAD
+        };
+
+        if (!benchInicializado)
+        {
+            resultadosBench = Bakery::ejecutarBenchmarkCompleto(
+                TAMANOS_BENCH[idxTamBench], criteriosEnum[idxCriterioBench], repsBench
+            );
+            ultimoTamGrafico = TAMANOS_BENCH[idxTamBench];
+            benchInicializado = true;
+        }
+
+        dibujarEncabezadoSeccion(
+            "Benchmark Comparativo de Algoritmos",
+            "Evaluacion empirica de tiempos entre InsertionSort, MergeSort y QuickSort.",
+            "##TipBenchHeader",
+            "Benchmark de Algoritmos",
+            "Evalua el rendimiento empirico de los metodos de ordenamiento en distintos escenarios.",
+            "Motor BenchmarkOrdenamiento (Designar::clock_t)",
+            "Genera muestras para n in {20, 50, 100, 500, 1000} en 4 escenarios "
+            "(Aleatorio, Casi Ordenado, Ordenado, Inverso) y mide InsertionSort, MergeSort y QuickSort."
+        );
+        ImGui::Spacing();
+
+        const float em = ImGui::GetFontSize();
 
         // ---------------------------------------------------------------------
-        // TARJETA DERECHA: METRICAS DE RENDIMIENTO (BENCHMARK)
+        // TARJETA ANCHO COMPLETO: METRICAS DE RENDIMIENTO (BENCHMARK)
         // ---------------------------------------------------------------------
         comenzarTarjeta("CardMetricasRendimiento", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar);
         if (g_fuentes.subtitulo != nullptr)
@@ -3757,14 +4067,11 @@ namespace
         ImGui::Spacing();
 
         comenzarCajaSuave("##BoxControlesBench");
-        ImGui::SetNextItemWidth(7.8f * em);
-        ImGui::Combo("Volumen", &idxTamBench, LABELS_TAMANOS, 5);
+        campoComboAntes("Volumen", "##VolBench", &idxTamBench, LABELS_TAMANOS, 5, 7.8f * em);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(10.5f * em);
-        ImGui::Combo("Criterio##Bench", &idxCriterioBench, labelsCriterios, 3);
+        campoComboAntes("Criterio", "##Bench", &idxCriterioBench, labelsCriterios, 3, 12.0f * em);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(5.4f * em);
-        ImGui::InputInt("Rep.", &repsBench);
+        campoEnteroAntes("Rep.", "##RepsBench", &repsBench, 5.4f * em);
         repsBench = std::clamp(repsBench, 1, 50);
 
         if (botonPrimario("Evaluar Muestra"))
@@ -3830,14 +4137,17 @@ namespace
             char cardId[32];
             std::snprintf(cardId, sizeof(cardId), "KpiBench_%d", g);
             char valStr[32];
-            std::snprintf(valStr, sizeof(valStr), ganadores[g].ok ? "%.2f \xC2\xB5s" : "-", ganadores[g].prom);
+            std::snprintf(valStr, sizeof(valStr), ganadores[g].ok ? "%.4f ms" : "-", ganadores[g].prom * US_A_MS);
             char tipDet[224];
             std::snprintf(tipDet, sizeof(tipDet),
-                          "Algoritmo ganador: %s (%s)\nEscenario: %s (n = %d)\nMin: %.2f us | Prom: %.2f us | Max: %.2f us",
+                          "Algoritmo ganador: %s (%s)\nEscenario: %s (n = %d)\nMin: %.4f ms | Prom: %.4f ms | Max: %.4f ms",
                           Bakery::nombreAlgoritmo(ganadores[g].algo).c_str(),
                           nombreAmigableMetodo(ganadores[g].algo),
                           Bakery::nombreEstadoLista(ganadores[g].estado).c_str(),
-                          ultimoTamGrafico, ganadores[g].min, ganadores[g].prom, ganadores[g].max);
+                          ultimoTamGrafico,
+                          ganadores[g].min * US_A_MS,
+                          ganadores[g].prom * US_A_MS,
+                          ganadores[g].max * US_A_MS);
 
             dibujarTarjetaKPI(cardId, anchoCardBench, ganadores[g].tituloCard, valStr,
                               ganadores[g].ok ? nombreAmigableMetodo(ganadores[g].algo) : "-",
@@ -3852,7 +4162,7 @@ namespace
         {
             ImGui::PushFont(g_fuentes.pequenaBold);
         }
-        ImGui::TextColored(Paleta::TEXTO, "Detalle de Tiempos Registrados (Min / Prom / Max en \xC2\xB5s)");
+        ImGui::TextColored(Paleta::TEXTO, "Detalle de Tiempos Registrados (Min / Prom / Max en ms)");
         if (g_fuentes.pequenaBold != nullptr)
         {
             ImGui::PopFont();
@@ -3874,9 +4184,9 @@ namespace
             ImGui::TableSetupColumn("n", ImGuiTableColumnFlags_WidthFixed, 3.0f * em);
             ImGui::TableSetupColumn("ESCENARIO", ImGuiTableColumnFlags_WidthFixed, 6.8f * em);
             ImGui::TableSetupColumn("METODO", ImGuiTableColumnFlags_WidthFixed, 9.6f * em);
-            ImGui::TableSetupColumn("MIN (\xC2\xB5s)", ImGuiTableColumnFlags_WidthFixed, 4.8f * em);
-            ImGui::TableSetupColumn("PROM (\xC2\xB5s)", ImGuiTableColumnFlags_WidthFixed, 5.2f * em);
-            ImGui::TableSetupColumn("MAX (\xC2\xB5s)", ImGuiTableColumnFlags_WidthFixed, 4.8f * em);
+            ImGui::TableSetupColumn("MIN (ms)", ImGuiTableColumnFlags_WidthFixed, 5.6f * em);
+            ImGui::TableSetupColumn("PROM (ms)", ImGuiTableColumnFlags_WidthFixed, 6.0f * em);
+            ImGui::TableSetupColumn("MAX (ms)", ImGuiTableColumnFlags_WidthFixed, 5.6f * em);
             ImGui::TableSetupColumn("FACTOR", ImGuiTableColumnFlags_WidthFixed, 4.6f * em);
             ImGui::TableHeadersRow();
 
@@ -3913,13 +4223,13 @@ namespace
                 }
 
                 ImGui::TableSetColumnIndex(3);
-                ImGui::Text("%.2f", r.tiempoMinimoUs);
+                ImGui::Text("%.4f", r.tiempoMinimoUs * US_A_MS);
 
                 ImGui::TableSetColumnIndex(4);
-                ImGui::TextColored(esGanador ? Paleta::EXITO_TEXTO : Paleta::TEXTO, "%.2f", r.tiempoPromedioUs);
+                ImGui::TextColored(esGanador ? Paleta::EXITO_TEXTO : Paleta::TEXTO, "%.4f", r.tiempoPromedioUs * US_A_MS);
 
                 ImGui::TableSetColumnIndex(5);
-                ImGui::Text("%.2f", r.tiempoMaximoUs);
+                ImGui::Text("%.4f", r.tiempoMaximoUs * US_A_MS);
 
                 ImGui::TableSetColumnIndex(6);
                 if (esGanador)
@@ -3968,6 +4278,61 @@ namespace
         const float em = ImGui::GetFontSize();
         const ImGuiStyle& style = ImGui::GetStyle();
         ImDrawList* dlMain = ImGui::GetWindowDrawList();
+        const int totalTabs = g_modoTecnico ? 7 : 6;
+        constexpr const char* ID_MODAL_ATAJOS = "Atajos de Teclado y Accesibilidad";
+
+        // ---------------------------------------------------------------------
+        // ATAJOS GLOBALES DE TECLADO (NAVEGACION, GUARDADO, ZOOM Y AYUDA F1)
+        // ---------------------------------------------------------------------
+        bool abrirPorF1 = false;
+        const bool modalAtajosAbierto = ImGui::IsPopupOpen(ID_MODAL_ATAJOS);
+        if (!modalAtajosAbierto && ImGui::IsKeyPressed(ImGuiKey_F1, false))
+        {
+            ImGui::OpenPopup(ID_MODAL_ATAJOS);
+            abrirPorF1 = true;
+        }
+        else if (!modalAtajosAbierto && io.KeyCtrl)
+        {
+            const ImGuiKey teclasTabs[7] = {
+                ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4,
+                ImGuiKey_5, ImGuiKey_6, ImGuiKey_7
+            };
+            for (int t = 0; t < totalTabs; ++t)
+            {
+                if (ImGui::IsKeyPressed(teclasTabs[t], false))
+                {
+                    ImGui::SetWindowFocus("BakerySystemMain");
+                    pestanaActiva = t;
+                    break;
+                }
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_S, false))
+            {
+                if (sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON))
+                {
+                    estadoPersistencia = "Guardado";
+                }
+            }
+            else if (ImGui::IsKeyPressed(ImGuiKey_R, false))
+            {
+                if (sistema.cargarDatosJSON(RUTA_PERSISTENCIA_JSON))
+                {
+                    estadoPersistencia = "Recargado";
+                }
+            }
+            else if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false))
+            {
+                io.FontGlobalScale = std::min(1.65f, io.FontGlobalScale + 0.10f);
+            }
+            else if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false))
+            {
+                io.FontGlobalScale = std::max(0.85f, io.FontGlobalScale - 0.10f);
+            }
+            else if (ImGui::IsKeyPressed(ImGuiKey_0, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad0, false))
+            {
+                io.FontGlobalScale = 1.0f;
+            }
+        }
 
         // ---------------------------------------------------------------------
         // BARRA SUPERIOR DE MARCA, ZOOM Y PERSISTENCIA (SIN CHILD ANIDADO)
@@ -4011,6 +4376,12 @@ namespace
             ImGui::SameLine();
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 5.0f);
             ImGui::TextColored(Paleta::TEXTO_SUAVE, "Panaderia Artesanal");
+            if (g_modoTecnico)
+            {
+                ImGui::SameLine();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f);
+                dibujarPill("Modo Tecnico", Paleta::ALERTA_FONDO, Paleta::ALERTA_TEXTO, g_fuentes.pequenaBold, true);
+            }
             const float xFinMarca = ImGui::GetItemRectMax().x;
 
             char lblZoom[24];
@@ -4054,9 +4425,19 @@ namespace
             dibujarPill(estadoPersistencia.c_str(), Paleta::EXITO_FONDO, Paleta::EXITO_TEXTO, g_fuentes.pequenaBold, true);
             if (ImGui::IsItemHovered())
             {
-                std::string tipJson = "Archivo persistente: " + RUTA_PERSISTENCIA_JSON +
-                                      "\nSerializador JSON propio en C++17 (src/SistemaPanaderia.cpp).";
-                mostrarTooltipTecnico("Persistencia de Datos JSON", tipJson.c_str());
+                if (g_modoTecnico)
+                {
+                    std::string tipJson = "Archivo persistente: " + RUTA_PERSISTENCIA_JSON +
+                                          "\nSerializador JSON propio en C++17 (src/SistemaPanaderia.cpp).";
+                    mostrarTooltipTecnico("Persistencia de Datos JSON", tipJson.c_str());
+                }
+                else
+                {
+                    mostrarTooltip("Guardado Automatico",
+                                   "Los cambios en ventas, productos, recetas, lotes e inventario se guardan automaticamente.\n"
+                                   "Use 'Guardar' o 'Recargar' si desea forzar una copia o restaurar el estado guardado.",
+                                   false);
+                }
             }
 
             ImGui::SameLine();
@@ -4092,16 +4473,21 @@ namespace
         ImGui::Spacing();
 
         // ---------------------------------------------------------------------
-        // BARRA DE NAVEGACION POR PILLS (6 MODULOS - RESPUESTA AL PRIMER CLIC)
+        // BARRA DE NAVEGACION POR PILLS (6 MODULOS O 7 EN MODO --tecnico)
         // ---------------------------------------------------------------------
-        const char* titulosTabs[6] = {
+        const char* titulosTabs[7] = {
             "1. Punto de Venta (POS)",
             "2. Catalogo y Recetas",
             "3. Cocina y Produccion",
             "4. Lotes y Perecederos",
             "5. Kardex e Inventario",
-            "6. Planificacion y Rendimiento"
+            "6. Planificacion de Produccion",
+            "7. Benchmark de Algoritmos"
         };
+        if (pestanaActiva >= totalTabs)
+        {
+            pestanaActiva = 0;
+        }
 
         {
             const float anchoTarjeta = ImGui::GetContentRegionAvail().x;
@@ -4125,7 +4511,7 @@ namespace
             const bool hayPopupAbierto = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
             float lineaX = cardPos.x + padCardX;
 
-            for (int t = 0; t < 6; ++t)
+            for (int t = 0; t < totalTabs; ++t)
             {
                 const float btnW = ImGui::CalcTextSize(titulosTabs[t]).x + 22.0f;
                 if (t > 0)
@@ -4192,7 +4578,7 @@ namespace
         // ---------------------------------------------------------------------
         // CONTENIDO PRINCIPAL DE LA VISTA ACTIVA
         // ---------------------------------------------------------------------
-        const float altoPie = 2.0f * em;
+        const float altoPie = 2.4f * em;
         const float altoContenido = std::max(180.0f, ImGui::GetContentRegionAvail().y - altoPie);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, Paleta::FONDO_LIENZO);
         ImGui::BeginChild("AreaContenidoPrincipal", ImVec2(0.0f, altoContenido), ImGuiChildFlags_None);
@@ -4214,28 +4600,114 @@ namespace
                 renderPestanaKardex(sistema);
                 break;
             case 5:
-                renderPestanaPlanificacionYBenchmark(sistema);
+                renderPestanaPlanificacion(sistema);
+                break;
+            case 6:
+                if (g_modoTecnico)
+                {
+                    renderPestanaBenchmark();
+                }
                 break;
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();
 
         // ---------------------------------------------------------------------
-        // PIE DE APLICACION
+        // PIE DE APLICACION Y GUIA DE ATAJOS (F1)
         // ---------------------------------------------------------------------
         ImGui::Separator();
         if (g_fuentes.pequena != nullptr)
         {
             ImGui::PushFont(g_fuentes.pequena);
         }
-        ImGui::TextColored(Paleta::TEXTO_SUAVE, "Bakery System \xC2\xA9 2026 \xC2\xB7 Panaderia Artesanal");
-        ImGui::SameLine(std::max(260.0f, ImGui::GetWindowContentRegionMax().x - 16.5f * em));
-        ImGui::TextColored(Paleta::TEXTO_SUAVE, "Modo Escritorio  \xC2\xB7");
+        const char* guiaAtajosPie = g_modoTecnico
+            ? "Bakery System \xC2\xA9 2026  \xC2\xB7  Tab: Navegar \xC2\xB7 Ctrl+1..7: Modulos \xC2\xB7 Ctrl+S: Guardar"
+            : "Bakery System \xC2\xA9 2026  \xC2\xB7  Tab: Navegar \xC2\xB7 Ctrl+1..6: Modulos \xC2\xB7 Ctrl+S: Guardar";
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(Paleta::TEXTO_SUAVE, "%s", guiaAtajosPie);
+        const float finIzqPie = ImGui::GetItemRectMax().x;
+
+        const float wBtnAtajos = ImGui::CalcTextSize("Atajos (F1)").x + style.FramePadding.x * 2.0f;
+        const float wActivoPie = ImGui::CalcTextSize("Sistema Activo").x;
+        const float wDerPie    = wBtnAtajos + style.ItemSpacing.x + wActivoPie + 8.0f;
+        const float xDerPie    = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - wDerPie;
+        if (xDerPie > finIzqPie + 12.0f)
+        {
+            ImGui::SameLine(xDerPie - ImGui::GetWindowPos().x);
+        }
+        else
+        {
+            ImGui::SameLine();
+        }
+        if (botonSecundario("Atajos (F1)"))
+        {
+            ImGui::OpenPopup(ID_MODAL_ATAJOS);
+        }
         ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
         ImGui::TextColored(Paleta::EXITO_TEXTO, "Sistema Activo");
         if (g_fuentes.pequena != nullptr)
         {
             ImGui::PopFont();
+        }
+
+        // Modal de atajos de teclado y accesibilidad
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        bool modalAbierto = true;
+        if (ImGui::BeginPopupModal(ID_MODAL_ATAJOS, &modalAbierto, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            ImGui::TextColored(Paleta::TEXTO_SUAVE,
+                               "Puede operar todo el sistema utilizando unicamente el teclado:");
+            ImGui::Spacing();
+
+            if (ImGui::BeginTable("TablaAtajosTeclado", 2,
+                                  ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_SizingFixedFit))
+            {
+                ImGui::TableSetupColumn("ATAJO", ImGuiTableColumnFlags_WidthFixed, 13.0f * em);
+                ImGui::TableSetupColumn("ACCION", ImGuiTableColumnFlags_WidthFixed, 29.0f * em);
+                ImGui::TableHeadersRow();
+
+                const char* rangoModsKey = g_modoTecnico ? "Ctrl + 1 .. 7" : "Ctrl + 1 .. 6";
+                struct FilaAtajo { const char* tecla; const char* accion; };
+                const FilaAtajo filasAtajos[] = {
+                    {"Tab / Shift+Tab",        "Mover el foco entre campos, botones e iconos de ayuda (?)"},
+                    {"Flechas / Espacio / Enter", "Desplazarse, abrir listas y activar el control enfocado"},
+                    {"Izq / Der / Inicio / Fin", "Ajustar sliders (mantenga Shift para pasos amplios)"},
+                    {rangoModsKey,             "Cambiar directamente entre modulos principales"},
+                    {"Ctrl + F",               "Enfocar la busqueda rapida en Punto de Venta (POS)"},
+                    {"RePag / AvPag",          "Cambiar de pagina en el catalogo de Punto de Venta"},
+                    {"Ctrl + S / Ctrl + R",    "Guardar o recargar los datos del sistema"},
+                    {"Ctrl + '+' / '-' / '0'", "Aumentar, reducir o restablecer el tamano de texto"},
+                    {"F1 / Esc",               "Abrir o cerrar esta guia de atajos"}
+                };
+                for (const auto& fila : filasAtajos)
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    if (g_fuentes.mono != nullptr)
+                    {
+                        ImGui::PushFont(g_fuentes.mono);
+                    }
+                    ImGui::TextColored(Paleta::PRIMARIO, "%s", fila.tecla);
+                    if (g_fuentes.mono != nullptr)
+                    {
+                        ImGui::PopFont();
+                    }
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::TextUnformatted(fila.accion);
+                }
+                ImGui::EndTable();
+            }
+
+            ImGui::Spacing();
+            if (botonPrimario("Cerrar (Esc)") ||
+                ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                (!abrirPorF1 && ImGui::IsKeyPressed(ImGuiKey_F1, false)))
+            {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
         }
 
         ImGui::End();
@@ -4323,8 +4795,16 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 }
 #endif
 
-int main(int /*argc*/, char* /*argv*/[])
+int main(int argc, char* argv[])
 {
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--tecnico") == 0)
+        {
+            g_modoTecnico = true;
+        }
+    }
+
     // =========================================================================
     // 1. INICIALIZACION UNIFICADA CON PERSISTENCIA JSON
     // =========================================================================

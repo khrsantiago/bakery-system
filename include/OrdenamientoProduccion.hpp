@@ -7,6 +7,9 @@
 
 namespace Bakery {
 
+constexpr AlgoritmoOrdenamiento ALGORITMO_PLANIFICACION_DEFECTO =
+    AlgoritmoOrdenamiento::INSERTION_SORT;
+
 /**
  * @brief Delegaciones directas a las funciones de ordenamiento de la biblioteca DeSiGNAR.
  */
@@ -69,6 +72,14 @@ inline void ordenarPlanificacion(Designar::DynArray<TareaProduccion>& tareas,
             ejecutarAlgoritmo(CompararPorPrioridad());
             break;
     }
+}
+
+/**
+ * @brief Sobrecarga predeterminada para la operación diaria en cocina (usa ALGORITMO_PLANIFICACION_DEFECTO).
+ */
+inline void ordenarPlanificacion(Designar::DynArray<TareaProduccion>& tareas,
+                                 CriterioOrdenamiento criterio) {
+    ordenarPlanificacion(tareas, ALGORITMO_PLANIFICACION_DEFECTO, criterio);
 }
 
 } // namespace Bakery

@@ -113,6 +113,10 @@ $(TEST_TARGET): $(TEST_OBJECT) $(COMMON_OBJECTS)
 run: $(GUI_TARGET)
 	$(EXEC_GUI)
 
+# Compilar y ejecutar la interfaz gráfica en modo técnico (Benchmark + detalles DeSiGNAR)
+run-tech: $(GUI_TARGET)
+	$(EXEC_GUI) --tecnico
+
 # Alias compatible hacia atrás para ejecutar la interfaz gráfica
 gui: run
 
@@ -128,4 +132,4 @@ clean:
 	@echo "Limpiando archivos de compilacion..."
 	@$(CLEAN_CMD)
 
-.PHONY: all clean run gui test cli
+.PHONY: all clean run run-tech gui test cli
