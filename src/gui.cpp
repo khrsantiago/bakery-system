@@ -922,6 +922,11 @@ namespace
             {
                 continue;
             }
+            // Ocultar SOLO insumos puros (MP-* marcados como perecederos)
+            if (sistema.esInsumoOculto(p->getSKU()))
+            {
+                continue;
+            }
             if (qLower.empty() ||
                 aMinusculas(p->getSKU()).find(qLower) != std::string::npos ||
                 aMinusculas(p->getNombre()).find(qLower) != std::string::npos)
@@ -1781,6 +1786,10 @@ namespace
                     {
                         continue;
                     }
+                    if (sistema.esInsumoOculto(p->getSKU()))
+                    {
+                        continue; // Saltar insumos puros del constructor de recetas
+                    }
                     char itemLbl[192];
                     std::snprintf(itemLbl, sizeof(itemLbl), "[%llu] %s - %s (%s)",
                                   static_cast<unsigned long long>(i + 1), p->getSKU().c_str(), p->getNombre().c_str(),
@@ -2179,6 +2188,10 @@ namespace
                     if (p == nullptr)
                     {
                         continue;
+                    }
+                    if (sistema.esInsumoOculto(p->getSKU()))
+                    {
+                        continue; // No mostrar insumos en la cocina
                     }
                     char itemLbl[192];
                     std::snprintf(itemLbl, sizeof(itemLbl), "[%llu] %s - %s (%s)",
@@ -2752,6 +2765,11 @@ namespace
             else if (!esFechaValida(diaPer, mesPer, anioPer))
             {
                 msgPer = "Fecha de vencimiento invalida (verifique dia/mes/anio reales).";
+                exitoPer = false;
+            }
+            else if (sSku.rfind("MP", 0) != 0)
+            {
+                msgPer = "Solo se permiten insumos perecederos (el codigo debe empezar con 'MP-').";
                 exitoPer = false;
             }
             else

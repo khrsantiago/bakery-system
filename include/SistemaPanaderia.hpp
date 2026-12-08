@@ -113,6 +113,7 @@ public:
     ProductoPanaderia consultarProximoAVencer() const;
     ProductoPanaderia despacharProximoAVencer();
     bool tienePerecederos() const;
+    bool esInsumoOculto(const std::string& sku) const;
     size_t totalPerecederos() const;
     GestionPerecederos& getAlmacenPerecederos();
     const GestionPerecederos& getAlmacenPerecederos() const;
