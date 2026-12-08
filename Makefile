@@ -19,12 +19,28 @@ CLI_TARGET  := $(BINDIR)/cli
 
 # Detección de Sistema Operativo (Windows vs macOS vs Linux)
 ifeq ($(OS),Windows_NT)
-    MKDIR_BUILD = if not exist $(subst /,\,$(BUILDDIR)) mkdir $(subst /,\,$(BUILDDIR))
-    MKDIR_BIN   = if not exist $(subst /,\,$(BINDIR)) mkdir $(subst /,\,$(BINDIR))
-    CLEAN_CMD   = rmdir /S /Q $(subst /,\,$(BUILDDIR)) $(subst /,\,$(BINDIR)) 2>nul || exit 0
-    EXEC_GUI    = $(subst /,\,$(GUI_TARGET))
-    EXEC_TEST   = $(subst /,\,$(TEST_TARGET))
-    EXEC_CLI    = $(subst /,\,$(CLI_TARGET))
+    # Comprueba si make realmente ejecuta con sh/bash (Cmder/Git Bash) o con cmd.exe (Windows nativo)
+    ifneq ($(findstring sh,$(notdir $(SHELL))),)
+        ifneq ($(strip $(shell echo $$0)),$$0)
+            USE_POSIX_SHELL := 1
+        endif
+    endif
+
+    ifdef USE_POSIX_SHELL
+        MKDIR_BUILD = mkdir -p $(BUILDDIR)
+        MKDIR_BIN   = mkdir -p $(BINDIR)
+        CLEAN_CMD   = rm -rf $(BUILDDIR) $(BINDIR)
+        EXEC_GUI    = ./$(GUI_TARGET)
+        EXEC_TEST   = ./$(TEST_TARGET)
+        EXEC_CLI    = ./$(CLI_TARGET)
+    else
+        MKDIR_BUILD = if not exist $(subst /,\,$(BUILDDIR)) mkdir $(subst /,\,$(BUILDDIR))
+        MKDIR_BIN   = if not exist $(subst /,\,$(BINDIR)) mkdir $(subst /,\,$(BINDIR))
+        CLEAN_CMD   = rmdir /S /Q $(subst /,\,$(BUILDDIR)) $(subst /,\,$(BINDIR)) 2>nul || exit 0
+        EXEC_GUI    = $(subst /,\,$(GUI_TARGET))
+        EXEC_TEST   = $(subst /,\,$(TEST_TARGET))
+        EXEC_CLI    = $(subst /,\,$(CLI_TARGET))
+    endif
     
     # En Windows: Enlace estático + Ocultar consola (-mwindows) + Librerías Win32/OpenGL
     SDL2_CFLAGS           =
