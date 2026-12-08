@@ -548,7 +548,7 @@ void probarPersistenciaJSON()
     SistemaPanaderia sistemaUnificado;
     sistemaUnificado.cargarDatosPorDefecto();
 
-    assert(sistemaUnificado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+    assert(sistemaUnificado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
     assert(sistemaUnificado.obtenerNombreSKU("PAN-JAM-001") == "Pan de Jamon Tradicional");
     assert(sistemaUnificado.obtenerNombreSKU("SUB-REL-001") == "Relleno Pan de Jamon");
     assert(sistemaUnificado.obtenerNombreSKU("MP-HAR-001") == "Harina Panadera");
@@ -569,7 +569,7 @@ void probarPersistenciaJSON()
     assert(recCargada != nullptr);
     recCargada->calcularMateriasPrimas(10.0, insumosRecCargada);
 
-    assert(sistemaCargado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+    assert(sistemaCargado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
     assert(prodCargado != nullptr && prodCargado->getStockActual() == 45);
     assert(insumosRecCargada.size() == static_cast<Designar::nat_t>(10));
     assert(sistemaCargado.getLotes().size() == static_cast<Designar::nat_t>(1));
@@ -707,7 +707,7 @@ void probarCasosBordeYMemoria()
         SistemaPanaderia sistema;
         sistema.cargarDatosPorDefecto();
         sistema.cargarDatosPorDefecto(); // Segunda recarga consecutiva sin fugar la primera
-        assert(sistema.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+        assert(sistema.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
 
         for (int i = 0; i < 20; ++i)
         {
