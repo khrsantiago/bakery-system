@@ -907,7 +907,7 @@ namespace
         );
         ImGui::Spacing();
 
-        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerListaProductos();
+        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerProductosVendibles();
         const int totalProductos = static_cast<int>(productos.size());
 
         const std::string qTrim  = recortarEspacios(std::string(consultaPos));
@@ -919,11 +919,6 @@ namespace
         {
             const ProductoPanaderia* p = productos[static_cast<Designar::nat_t>(i)];
             if (p == nullptr)
-            {
-                continue;
-            }
-            // Ocultar SOLO insumos puros (MP-* marcados como perecederos)
-            if (sistema.esInsumoOculto(p->getSKU()))
             {
                 continue;
             }
@@ -1071,7 +1066,7 @@ namespace
             }
             else
             {
-                ProductoPanaderia* exacto = sistema.buscarProducto(qTrim);
+                ProductoPanaderia* exacto = sistema.buscarProductoVendible(qTrim);
                 if (exacto == nullptr)
                 {
                     exacto = sistema.buscarProducto(aMayusculas(qTrim));
@@ -1258,7 +1253,7 @@ namespace
             return;
         }
 
-        ProductoPanaderia* prod = sistema.buscarProducto(std::string(skuBusqueda));
+        ProductoPanaderia* prod = sistema.buscarProductoVendible(std::string(skuBusqueda));
         if (prod == nullptr)
         {
             dibujarBannerEstado("No existe un producto registrado con ese codigo.", false,
@@ -1492,7 +1487,7 @@ namespace
             "Integral"
         };
 
-        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerListaProductos();
+        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerProductosVendibles();
 
         dibujarEncabezadoSeccion(
             "Catalogo de Productos y Recetas",
@@ -1785,10 +1780,6 @@ namespace
                     if (p == nullptr)
                     {
                         continue;
-                    }
-                    if (sistema.esInsumoOculto(p->getSKU()))
-                    {
-                        continue; // Saltar insumos puros del constructor de recetas
                     }
                     char itemLbl[192];
                     std::snprintf(itemLbl, sizeof(itemLbl), "[%llu] %s - %s (%s)",
@@ -2173,7 +2164,7 @@ namespace
         ImGui::Spacing();
 
         const float em = ImGui::GetFontSize();
-        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerListaProductos();
+        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerProductosVendibles();
 
         comenzarTarjeta("CardCocinaControles", ImVec2(0.0f, 0.0f), true);
         if (!productos.is_empty())
@@ -2188,10 +2179,6 @@ namespace
                     if (p == nullptr)
                     {
                         continue;
-                    }
-                    if (sistema.esInsumoOculto(p->getSKU()))
-                    {
-                        continue; // No mostrar insumos en la cocina
                     }
                     char itemLbl[192];
                     std::snprintf(itemLbl, sizeof(itemLbl), "[%llu] %s - %s (%s)",
@@ -2225,6 +2212,12 @@ namespace
             insumosResultantes = Designar::DynArray<ElementoReceta>();
             ultimoSkuCalculado = recortarEspacios(std::string(skuReceta));
             ultimaCantidadCalculada = static_cast<double>(cantidadKg);
+
+            if (!ultimoSkuCalculado.empty() && sistema.esInsumoOculto(ultimoSkuCalculado))
+            {
+                ultimoSkuCalculado.clear(); // Rechazar insumos MP-*
+            }
+
             Receta* rec = ultimoSkuCalculado.empty() ? nullptr : sistema.buscarReceta(ultimoSkuCalculado);
             if (rec != nullptr)
             {

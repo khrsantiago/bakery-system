@@ -648,6 +648,8 @@ bool SistemaPanaderia::registrarProducto(ProductoPanaderia* producto, bool tomar
         productosPropios.append(producto);
     }
 
+    cacheVendiblesValido = false;
+
     return true;
 }
 
@@ -733,6 +735,23 @@ const Designar::DynArray<ProductoPanaderia*>& SistemaPanaderia::obtenerListaProd
     return listaProductos;
 }
 
+const Designar::DynArray<ProductoPanaderia*>& SistemaPanaderia::obtenerProductosVendibles() const
+{
+    if (!cacheVendiblesValido)
+    {
+        cacheVendibles.clear();
+        for (Designar::nat_t i = 0; i < listaProductos.size(); ++i)
+        {
+            if (listaProductos[i] != nullptr && !esInsumoOculto(listaProductos[i]->getSKU()))
+            {
+                cacheVendibles.append(listaProductos[i]);
+            }
+        }
+        cacheVendiblesValido = true;
+    }
+    return cacheVendibles;
+}
+
 const Designar::HashMap<std::string, std::string>& SistemaPanaderia::obtenerCatalogoNombresSKU() const
 {
     return catalogoNombresSKU;
@@ -746,6 +765,19 @@ ProductoPanaderia* SistemaPanaderia::buscarProducto(const std::string& sku)
         return nullptr;
     }
     return *ptrProducto;
+}
+ProductoPanaderia* SistemaPanaderia::buscarProductoVendible(const std::string& sku)
+{
+    // 1. Buscar el producto en el catálogo (HashMap O(1))
+    ProductoPanaderia* prod = buscarProducto(sku);
+    
+    // 2. Si existe, verificar que no sea un insumo oculto
+    if (prod != nullptr && esInsumoOculto(sku))
+    {
+        return nullptr; // Es un insumo MP-*, no debe ser visible
+    }
+    
+    return prod;
 }
 
 Receta* SistemaPanaderia::buscarReceta(const std::string& sku)
@@ -781,6 +813,7 @@ bool SistemaPanaderia::eliminarProducto(const std::string& sku)
         }
     }
     listaProductos = std::move(nuevaLista);
+    cacheVendiblesValido = false;
 
     bool eraPropio = false;
     Designar::DynArray<ProductoPanaderia*> nuevosPropios;
@@ -1134,6 +1167,7 @@ void SistemaPanaderia::registrarPerecedero(const ProductoPanaderia& prod)
 
     // 2. Insertar en el Min-Heap FEFO (cola de prioridad por vencimiento)
     almacenPerecederos.registrarPerecedero(prod);
+    cacheVendiblesValido = false;
 }
 
 ProductoPanaderia SistemaPanaderia::consultarProximoAVencer() const
@@ -1583,7 +1617,7 @@ bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)
     kardex = KardexInventario();
     almacenPerecederos = GestionPerecederos();
     limpiarMemoriaPropia();
-
+    cacheVendiblesValido = false;
     registrarNombresBaseSKU(*this);
 
     // 1. Nombres por SKU
