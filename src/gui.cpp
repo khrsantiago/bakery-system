@@ -4298,7 +4298,7 @@ namespace
         static Designar::DynArray<Bakery::TareaProduccion> jornada;
         static bool jornadaInicializada = false;
         static int idxCriterioPlan = 0;
-        static int idxAlgoPlan = 0;
+        static int idxAlgoPlan = 2;
         static int ultimoIdxCriterioPlan = -1;
         static int ultimoIdxAlgoPlan = -1;
         static bool ordenDescendente = false;
@@ -4324,9 +4324,9 @@ namespace
             "Prioridad (1 Alta a 3 Baja)"
         };
         const char* labelsMetodos[] = {
-            "Rapido Adaptativo (Recomendado)",
+            "Rapido Adaptativo",
             "Equilibrado Estable",
-            "Particionado Rapido"
+            "Particionado Rapido (Recomendado)"
         };
         const Bakery::CriterioOrdenamiento criteriosEnum[] = {
             Bakery::CriterioOrdenamiento::HORA_ENTREGA,
@@ -4398,7 +4398,7 @@ namespace
             "Designar::DynArray + Algoritmos de Ordenamiento + clock_t",
             "Las ordenes se almacenan en Designar::DynArray<TareaProduccion> y se ordenan mediante functores "
             "(CompararPorHoraEntrega, CompararPorTiempoProceso, CompararPorPrioridad). "
-            "En modo usuario usa InsertionSort por defecto; en --tecnico permite comparar algoritmos."
+            "En modo usuario usa QuickSort por defecto; en --tecnico permite comparar algoritmos."
         );
         ImGui::Spacing();
 

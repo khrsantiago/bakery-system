@@ -8,7 +8,7 @@
 namespace Bakery {
 
 constexpr AlgoritmoOrdenamiento ALGORITMO_PLANIFICACION_DEFECTO =
-    AlgoritmoOrdenamiento::INSERTION_SORT;
+    AlgoritmoOrdenamiento::QUICK_SORT;
 
 /**
  * @brief Delegaciones directas a las funciones de ordenamiento de la biblioteca DeSiGNAR.
