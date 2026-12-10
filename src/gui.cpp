@@ -1069,7 +1069,7 @@ namespace
                 ProductoPanaderia* exacto = sistema.buscarProductoVendible(qTrim);
                 if (exacto == nullptr)
                 {
-                    exacto = sistema.buscarProducto(aMayusculas(qTrim));
+                    exacto = sistema.buscarProductoVendible(aMayusculas(qTrim));
                 }
 
                 if (exacto != nullptr)
@@ -1536,14 +1536,20 @@ namespace
         campoTextoAntes("Codigo (ej. PAN-GOL-001)", "##NuevoSkuProd", nuevoSku, sizeof(nuevoSku),
                         std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.44f));
         std::string skuStr = recortarEspacios(std::string(nuevoSku));
-        bool skuDuplicado = !skuStr.empty() && sistema.existeProducto(skuStr);
+        std::string skuMayus = aMayusculas(skuStr);
+        bool skuReservadoInsumo = !skuMayus.empty() && (skuMayus.rfind("MP", 0) == 0 || skuMayus.rfind("SUB", 0) == 0);
+        bool skuDuplicado = !skuMayus.empty() && sistema.existeProducto(skuMayus);
         if (skuDuplicado)
         {
-            std::string msgDup = "Codigo ya registrado: '" + skuStr + "' (" + sistema.obtenerNombreSKU(skuStr) + ").";
+            std::string msgDup = "Codigo ya registrado: '" + skuMayus + "' (" + sistema.obtenerNombreSKU(skuMayus) + ").";
             dibujarBannerEstado(msgDup.c_str(), false);
         }
+        else if (skuReservadoInsumo)
+        {
+            dibujarBannerEstado("Los codigos 'MP...' y 'SUB...' estan reservados para insumos/subproductos. Registre insumos en la pestana Perecederos.", false);
+        }
 
-        ImGui::BeginDisabled(skuDuplicado);
+        ImGui::BeginDisabled(skuDuplicado || skuReservadoInsumo);
         campoTextoAntes("Nombre del Producto", "##NuevoNomProd", nuevoNombre, sizeof(nuevoNombre),
                         std::max(10.0f * em, ImGui::GetContentRegionAvail().x * 0.52f));
         campoComboAntes("Tipo de Masa", "##NuevoTipoMasa", &idxMasa, tiposMasa, 6,
@@ -1619,7 +1625,7 @@ namespace
             {
                 TipoMasaBase masaElegida = static_cast<TipoMasaBase>(idxMasa);
                 ProductoPanaderia* nuevo = new ProductoPanaderia(
-                    skuStr, nomStr, masaElegida,
+                    skuMayus, nomStr, masaElegida,
                     static_cast<double>(hidratacion), tiempoFerm, static_cast<double>(tempFerm),
                     tiempoHorn, tempHorn, static_cast<double>(rendimiento),
                     stockAct, stockMin, {diaVenc, mesVenc, anioVenc}, static_cast<double>(costo)
@@ -1641,7 +1647,7 @@ namespace
                 else
                 {
                     delete nuevo;
-                    mensajeEstado = "No se pudo registrar el codigo '" + skuStr + "'.";
+                    mensajeEstado = "No se pudo registrar el codigo '" + skuMayus + "'.";
                     estadoExito = false;
                 }
             }
@@ -2743,7 +2749,7 @@ namespace
 
         if (botonPrimario("+ Ingresar Insumo a Control"))
         {
-            std::string sSku = recortarEspacios(std::string(skuPer));
+            std::string sSku = aMayusculas(recortarEspacios(std::string(skuPer)));
             std::string sNom = recortarEspacios(std::string(nomPer));
             if (sSku.empty())
             {
@@ -2762,7 +2768,7 @@ namespace
             }
             else if (sSku.rfind("MP", 0) != 0)
             {
-                msgPer = "Solo se permiten insumos perecederos (el codigo debe empezar con 'MP-').";
+                msgPer = "Solo se permiten insumos perecederos (el codigo debe empezar con 'MP').";
                 exitoPer = false;
             }
             else
