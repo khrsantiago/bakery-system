@@ -156,7 +156,7 @@ namespace
     ProductoPanaderia* mostrarYSeleccionarProductoPaginado(SistemaPanaderia& sistema,
                                                            bool soloExplorar = false)
     {
-        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerListaProductos();
+        const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerProductosVendibles();
         if (productos.is_empty())
         {
             std::cout << "\n[!] No hay productos registrados en el catalogo.\n";
@@ -268,7 +268,7 @@ namespace
             }
 
             // Intentar buscar por SKU en O(1)
-            ProductoPanaderia* encontrado = sistema.buscarProducto(entrada);
+            ProductoPanaderia* encontrado = sistema.buscarProductoVendible(entrada);
             if (encontrado != nullptr)
             {
                 return encontrado;
