@@ -13,7 +13,9 @@ Proyecto de **Programación III** — **Universidad de Los Andes (ULA)**.
 
 **Bakery System** es una aplicación de escritorio escrita en **C++17** para la gestión integral de una panadería artesanal e industrial, construida sobre estructuras de datos y algoritmos de la biblioteca **DeSiGNAR** (ULA) en modo *header-only*.
 
-El sistema integra una **Interfaz Gráfica de Escritorio (GUI)** desarrollada con **Dear ImGui v1.91.8** (6 módulos operativos en modo estándar sobre **SDL2/Win32 + OpenGL3**, más una pestaña de evaluación técnica al iniciar con `--tecnico`), persistencia automática en formato JSON, una suite independiente de pruebas unitarias e integrales automatizadas (`assert`) y un modo opcional de línea de comandos (CLI).
+El sistema integra una **Interfaz Gráfica de Escritorio (GUI)** desarrollada con **Dear ImGui v1.91.8** (6 módulos operativos en modo estándar sobre **SDL2/Win32 + OpenGL3**, una pestaña de evaluación técnica al activar `--tecnico`, y una pestaña de **Configuración (Engranaje)** al final de la barra de navegación), persistencia automática en formato JSON, una suite independiente de pruebas unitarias e integrales automatizadas (`assert`) y un modo opcional de línea de comandos (CLI).
+
+> **Fuente de verdad técnica:** Este `README.md` refleja el estado real y actualizado del código fuente y la interfaz gráfica frente a borradores previos en `Documento Técnico Bakery System.docx`.
 
 ---
 
@@ -39,13 +41,14 @@ make cli       # Opcional: compila y ejecuta la versión de consola (bin/cli)
 
 ## Funcionalidades Principales (GUI)
 
-1. **Punto de Venta (POS):** Catálogo paginado, búsqueda instantánea por código `SKU` en $O(1)$ mediante Tabla Hash (`HashMap`) o filtrado por nombre, validación de existencias y cobro directo sincronizado con el Kardex AVL.
-2. **Catálogo de Productos y Constructor de Recetas:** Alta y baja en $O(1)$ con validación temprana de códigos `SKU` duplicados, verificación de fechas reales/rangos numéricos y editor visual de recetas jerárquicas multinivel (`MTreeNode`).
-3. **Cocina y Explosión Recursiva de Recetas (DFS):** Desglose multinivel ajustado por factor de rendimiento y merma, generación automática de egresos en el Kardex AVL y creación de lotes de producción con trazabilidad.
-4. **Trazabilidad de Lotes (`SLList`) y Perecederos (`Min-Heap` FEFO):** Bitácora cronológica de etapas por lote y despacho prioritario de materias primas próximas a vencer (*First Expired, First Out*).
-5. **Kardex de Inventario (`AVLTree`):** Registro histórico auto-balanceado con consultas por rango de fechas mediante recorrido *in-order* acotado $O(\log n + k)$, filtros por tipo/texto y verificación en tiempo real del invariante de balanceo AVL.
+1. **Punto de Venta (POS):** Catálogo paginado y ordenable por columnas (`#`, `CODIGO`, `NOMBRE`, `STOCK`, `PRECIO`, `RECETA`) mostrando únicamente productos vendibles (excluyendo insumos ocultos `MP-*` con `esPerecedero`), búsqueda instantánea por `SKU` en $O(1)$ mediante Tabla Hash (`HashMap`), desglose de `costoUnitario`, `precioVenta` y margen unitario, y cobro sincronizado con stock y Kardex AVL.
+2. **Catálogo de Productos y Constructor de Recetas (Bottom-Up):** Alta y baja en $O(1)$ con validación temprana de códigos `SKU` duplicados, separación de costo de producción y precio de venta, verificación de fechas reales de calendario (`fecha::esValida`) y constructor visual **Bottom-Up** en 3 pasos (*Materias Primas Base* $\rightarrow$ *Sub-Recetas obligatorias* $\rightarrow$ *Producto Final*) con simulador de lote/merma en vivo. Por invariante de dominio, los hijos directos de la raíz (`PRODUCTO_FINAL`) deben ser obligatoriamente `SUB_RECETA`.
+3. **Cocina y Explosión Recursiva de Recetas (DFS):** Visualización conmutable **Bottom-Up** (por defecto) y **Top-Down**, desglose multinivel ajustado por factor de rendimiento y merma (`MTreeNode`), generación automática de egresos en el Kardex AVL y creación de lotes de producción con trazabilidad.
+4. **Trazabilidad de Lotes (`SLList`) y Perecederos (`Min-Heap` FEFO):** Bitácora cronológica de etapas por lote y despacho FEFO (*First Expired, First Out*) de materias primas `MP-*` **cerrado con inventario y Kardex**: al despachar se descuenta el `stockActual` en el catálogo (`HashMap`) y se registra un movimiento `EGRESO_PRODUCCION` en el `AVLTree`.
+5. **Inventario y Movimientos (`AVLTree`):** Tabla ordenable por columnas con registro histórico auto-balanceado, consultas por rango de fechas mediante recorrido *in-order* acotado $O(\log n + k)$, filtros por tipo/texto y verificación en tiempo real del invariante de balanceo AVL.
 6. **Planificación de Producción (`DynArray` + Ordenamiento):** Organización diaria de órdenes de horneado por *Hora de Entrega*, *Tiempo de Proceso* o *Prioridad*, tanto desde el selector como haciendo clic directamente en las cabeceras ordenables de la tabla (`ENTREGA`, `PROCESO`, `PRIORIDAD`). En modo normal utiliza el algoritmo interno predeterminado (`ALGORITMO_PLANIFICACION_DEFECTO`).
 7. **Benchmark de Algoritmos (solo con `--tecnico` / `make run-tech`):** Pestaña independiente para comparar empíricamente `InsertionSort`, `MergeSort` y `QuickSort` en tiempos promedio, mínimo y máximo mostrados en **milisegundos (`ms`)**.
+8. **Configuración y Sistema (Botón Engranaje al final de las pestañas):** Reemplaza el banner superior fijo para maximizar el área de trabajo; centraliza identidad y créditos de Bakery System, escala tipográfica (`A-` / `%` / `A+`), activación en vivo del **Modo Técnico**, guía de atajos (`F1`) y controles manuales de guardado/recarga JSON.
 
 ---
 
@@ -71,8 +74,8 @@ La interfaz puede operarse íntegramente desde el teclado:
 
 | Módulo | Archivo(s) | Estructura / Algoritmo `DeSiGNAR` | Complejidad | Propósito |
 | :--- | :--- | :--- | :--- | :--- |
-| **POS, Catálogo y Nombres SKU** | `SistemaPanaderia.hpp` / `.cpp` | `Designar::HashMap` (`SeparateChainingHashTable`) + `hashSKU` (FNV-1a 64 bits) | $O(1)$ promedio | Indexación, búsqueda, registro y eliminación instantánea por `SKU`. |
-| **Árbol de Recetas y DFS** | `receta.hpp` / `.cpp` | `Designar::MTreeNode<ElementoReceta>` | $O(n)$ por receta | Modelado multinivel de sub-recetas/ingredientes y explosión recursiva (`calcularMateriasPrimas`). |
+| **POS, Catálogo y Nombres SKU** | `SistemaPanaderia.hpp` / `.cpp`, `ProductoPanaderia.hpp` / `.cpp` | `Designar::HashMap` (`SeparateChainingHashTable`) + `hashSKU` (FNV-1a 64 bits) | $O(1)$ promedio | Indexación, búsqueda, registro, filtrado de vendibles (`esPerecedero`), separación costo/precio y validación `fecha::esValida()`. |
+| **Árbol de Recetas y DFS** | `receta.hpp` / `.cpp` | `Designar::MTreeNode<ElementoReceta>` | $O(n)$ por receta | Modelado multinivel con sub-recetas obligatorias bajo raíz (`validarJerarquia()`) y explosión recursiva (`calcularMateriasPrimas`). |
 | **Trazabilidad de Lotes** | `LoteProduccion.hpp` / `.cpp` | `Designar::SLList<EventoTrazabilidad>` | $O(1)$ inserción | Bitácora cronológica secuencial (*append-only*) de etapas por lote. |
 | **Insumos Perecederos (FEFO)** | `GestionPerecederos.hpp` / `.cpp` | `Designar::DynHeap` (Min-Heap) | $O(1)$ consulta / $O(\log n)$ extracción | Priorización automática de insumos según fecha de vencimiento más temprana. |
 | **Kardex Histórico** | `KardexInventario.hpp` / `.cpp` | `Designar::AVLTree<MovimientoKardex>` | $O(\log n)$ inserción / $O(\log n + k)$ rango | Registro balanceado de entradas, egresos, ventas POS y ajustes por rango de fechas. |
@@ -199,11 +202,13 @@ g++ -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined -Iinclude -isystem 
 
 La aplicación sincroniza su estado automáticamente con `data/bakery_data.json`. Si el archivo no existe, inicializa con 3 productos base y sus árboles de receta multinivel:
 
-| SKU | Producto | Estructura de Receta |
+| SKU | Producto | Estructura de Receta (Sub-Recetas bajo Raíz) |
 | :--- | :--- | :--- |
-| `PAN-JAM-001` | Pan de Jamón Tradicional | Masa Base Enriquecida + Relleno Tradicional |
-| `PAN-CAN-001` | Pan Canilla Venezolano | Prefermento (Esponja) + Masa Principal |
-| `PAN-CAM-001` | Pan Campesino Masa Madre | Masa Madre Activa + Masa Rústica |
+| `PAN-JAM-001` | Pan de Jamón Tradicional | `SUB-REL-001` (Relleno) + `SUB-MAS-JAM` (Masa Base Dulce Sobada) |
+| `PAN-CAN-001` | Pan Canilla Venezolano | `SUB-PRE-001` (Prefermento / Esponja) + `SUB-MAS-CAN` (Masa Principal Canilla) |
+| `PAN-CAM-001` | Pan Campesino Masa Madre | `SUB-MMA-001` (Masa Madre Activa) + `SUB-MAS-CAM` (Masa Rústica Base) |
+
+> **Compatibilidad JSON:** Al cargar archivos `bakery_data.json` de versiones previas (sin campo `precioVenta` o con materias primas directas bajo la raíz), `SistemaPanaderia::cargarDatosJSON()` hereda `costoUnitario` como `precioVenta` y agrupa automáticamente los ingredientes directos bajo la sub-receta `SUB-MAS-BASE`.
 
 ---
 
