@@ -2,10 +2,30 @@
 #include <cmath>
 
 ElementoReceta::ElementoReceta()
-    : codigoSKU(""), cantidad(0.0), unidadMedida(""), factorRendimiento(1.0) {}
+    : codigoSKU(""), cantidad(0.0), unidadMedida(""), factorRendimiento(1.0),
+      tipo(TipoElementoReceta::MATERIA_PRIMA) {}
+
+TipoElementoReceta ElementoReceta::inferirTipoPorSKU(const std::string& sku)
+{
+    if (sku.rfind("SUB-", 0) == 0)
+    {
+        return TipoElementoReceta::SUB_RECETA;
+    }
+    if (sku.rfind("PAN-", 0) == 0)
+    {
+        return TipoElementoReceta::PRODUCTO_FINAL;
+    }
+    return TipoElementoReceta::MATERIA_PRIMA;
+}
 
 ElementoReceta::ElementoReceta(std::string cSKU, double cant, std::string uMed, double rendimiento)
-    : codigoSKU(cSKU), cantidad(cant), unidadMedida(uMed), factorRendimiento(rendimiento) {}
+    : codigoSKU(cSKU), cantidad(cant), unidadMedida(uMed), factorRendimiento(rendimiento),
+      tipo(inferirTipoPorSKU(cSKU)) {}
+
+ElementoReceta::ElementoReceta(std::string cSKU, double cant, std::string uMed, double rendimiento,
+                               TipoElementoReceta tipoElemento)
+    : codigoSKU(cSKU), cantidad(cant), unidadMedida(uMed), factorRendimiento(rendimiento),
+      tipo(tipoElemento) {}
 
 void ElementoReceta::escalarCantidad(double factor)
 {
@@ -30,17 +50,106 @@ void ElementoReceta::mostrarInfo() const
 
 Receta::Receta(const ProductoPanaderia& producto):codigoSKU(producto.getSKU()),nombre(producto.getNombre())
 {
-    raiz=new NodoReceta(ElementoReceta(producto.getSKU(),1.0,"kg", producto.getRendimientoMasa()));
+    raiz = new NodoReceta(ElementoReceta(
+        producto.getSKU(), 1.0, "kg", producto.getRendimientoMasa(), TipoElementoReceta::PRODUCTO_FINAL
+    ));
 }
 
-void Receta::agregarElemento(NodoReceta* padre,const ElementoReceta& elemento)
+bool Receta::agregarElemento(NodoReceta* padre, const ElementoReceta& elemento)
 {
-    if (padre == nullptr)
+    if (padre == nullptr ||
+        elemento.getCodigoSKU().empty() ||
+        !std::isfinite(elemento.getCantidad()) ||
+        elemento.getCantidad() <= 0.0 ||
+        elemento.getCodigoSKU() == codigoSKU)
     {
-        return;
+        return false;
     }
-    NodoReceta* nuevoSubproducto=new NodoReceta(elemento);
+
+    // Regla jerárquica obligatoria:
+    // Los hijos directos de la raíz (producto final) deben ser obligatoriamente sub-recetas.
+    if (padre == raiz)
+    {
+        if (elemento.getTipo() != TipoElementoReceta::SUB_RECETA)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        if (padre->get_key().getTipo() != TipoElementoReceta::SUB_RECETA ||
+            elemento.getTipo() == TipoElementoReceta::PRODUCTO_FINAL)
+        {
+            return false;
+        }
+    }
+
+    NodoReceta* nuevoSubproducto = new NodoReceta(elemento);
     padre->append_child(nuevoSubproducto);
+    return true;
+}
+
+namespace
+{
+    bool validarSubarbolReceta(const NodoReceta* nodo, bool& tieneMateriaPrima)
+    {
+        if (nodo == nullptr)
+        {
+            return false;
+        }
+        const ElementoReceta& elem = nodo->get_key();
+        if (elem.getTipo() == TipoElementoReceta::MATERIA_PRIMA)
+        {
+            if (nodo->has_children())
+            {
+                return false;
+            }
+            tieneMateriaPrima = true;
+            return true;
+        }
+        if (elem.getTipo() != TipoElementoReceta::SUB_RECETA || !nodo->has_children())
+        {
+            return false;
+        }
+        bool subTieneMP = false;
+        for (NodoReceta::ChildrenIterator it(*const_cast<NodoReceta*>(nodo)); it.has_current(); it.next())
+        {
+            if (!validarSubarbolReceta(it.get_current(), subTieneMP))
+            {
+                return false;
+            }
+        }
+        if (subTieneMP)
+        {
+            tieneMateriaPrima = true;
+        }
+        return subTieneMP;
+    }
+}
+
+bool Receta::validarJerarquia() const
+{
+    if (raiz == nullptr ||
+        raiz->get_key().getTipo() != TipoElementoReceta::PRODUCTO_FINAL ||
+        !raiz->has_children())
+    {
+        return false;
+    }
+
+    for (NodoReceta::ChildrenIterator it(*raiz); it.has_current(); it.next())
+    {
+        const NodoReceta* hijo = it.get_current();
+        if (hijo == nullptr || hijo->get_key().getTipo() != TipoElementoReceta::SUB_RECETA)
+        {
+            return false;
+        }
+        bool tieneMP = false;
+        if (!validarSubarbolReceta(hijo, tieneMP) || !tieneMP)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 NodoReceta* Receta::buscarElemento(NodoReceta* r,std::string codigoSKU)
@@ -67,9 +176,13 @@ void Receta::desglozarReceta(NodoReceta* r, double cantidadRequerida, Designar::
 {
     if (r == nullptr || !std::isfinite(cantidadRequerida) || cantidadRequerida <= 0.0) return;
     ElementoReceta elementoActual = r->get_key();
-    // Caso base: Nodo hoja (materia prima elemental)
+    // Caso base: Nodo hoja (solo materias primas elementales consumibles)
     if (r->is_leaf())
     {
+        if (elementoActual.getTipo() != TipoElementoReceta::MATERIA_PRIMA)
+        {
+            return;
+        }
         for (auto& i : insumos)
         {
             if (elementoActual.getCodigoSKU() == i.getCodigoSKU())

@@ -14,6 +14,10 @@ GestionPerecederos::~GestionPerecederos()
 
 void GestionPerecederos::registrarPerecedero(const ProductoPanaderia& prod)
 {
+    if (!prod.getFechaVencimiento().esValida())
+    {
+        return;
+    }
     heapPerecederos.insert(prod);
 }
 

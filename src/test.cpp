@@ -5,9 +5,11 @@
 #include <cassert>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 
 #include "BenchmarkOrdenamiento.hpp"
@@ -288,19 +290,28 @@ void probarExplosionRecetasDFS()
     assert(!raiz->has_parent());
     assert(receta.buscarElemento("SKU-INEXISTENTE") == nullptr);
 
-    // Subproducto intermedio: 0.50 kg por kg de masa ajustada, con rendimiento propio del 50% (0.50)
-    receta.agregarElemento(raiz, ElementoReceta("SUB-PRE-001", 0.50, "kg", 0.50));
+    // Regla jerárquica obligatoria: no se permiten materias primas directas bajo la raíz
+    assert(!receta.agregarElemento(raiz, ElementoReceta("MP-HAR-001", 0.50, "kg")));
+    assert(!receta.validarJerarquia());
+
+    // Subproducto intermedio 1: 0.50 kg por kg de masa ajustada, con rendimiento propio del 50% (0.50)
+    assert(receta.agregarElemento(raiz, ElementoReceta("SUB-PRE-001", 0.50, "kg", 0.50)));
     NodoReceta* nodoSub = receta.buscarElemento("SUB-PRE-001");
     assert(nodoSub != nullptr);
     assert(nodoSub->has_parent());
     assert(raiz->has_children());
+    assert(!receta.validarJerarquia()); // Sub-receta vacía aún no es válida
 
-    // Hojas del subproducto
-    receta.agregarElemento(nodoSub, ElementoReceta("MP-HAR-001", 0.60, "kg"));
-    receta.agregarElemento(nodoSub, ElementoReceta("MP-AGU-001", 0.40, "kg"));
+    // Hojas del subproducto 1
+    assert(receta.agregarElemento(nodoSub, ElementoReceta("MP-HAR-001", 0.60, "kg")));
+    assert(receta.agregarElemento(nodoSub, ElementoReceta("MP-AGU-001", 0.40, "kg")));
 
-    // Hoja directa en raíz que comparte SKU "MP-HAR-001" para probar consolidación
-    receta.agregarElemento(raiz, ElementoReceta("MP-HAR-001", 0.50, "kg"));
+    // Subproducto intermedio 2 que comparte SKU "MP-HAR-001" para probar consolidación
+    assert(receta.agregarElemento(raiz, ElementoReceta("SUB-MAS-001", 0.50, "kg", 1.00)));
+    NodoReceta* nodoSubMasa = receta.buscarElemento("SUB-MAS-001");
+    assert(nodoSubMasa != nullptr);
+    assert(receta.agregarElemento(nodoSubMasa, ElementoReceta("MP-HAR-001", 1.00, "kg")));
+    assert(receta.validarJerarquia());
 
     // Prueba de escalado unitario en ElementoReceta
     ElementoReceta elemEscala("MP-TEST", 2.0, "kg");
@@ -313,7 +324,8 @@ void probarExplosionRecetasDFS()
     // - SUB-PRE-001 (0.50 * 10.0 = 5.0 kg; rend. 0.50 -> 5.0 / 0.50 = 10.0 kg):
     //     * MP-HAR-001 = 10.0 * 0.60 = 6.0 kg
     //     * MP-AGU-001 = 10.0 * 0.40 = 4.0 kg
-    // - MP-HAR-001 directo en raíz = 10.0 * 0.50 = 5.0 kg
+    // - SUB-MAS-001 (0.50 * 10.0 = 5.0 kg; rend. 1.00):
+    //     * MP-HAR-001 = 5.0 * 1.00 = 5.0 kg
     // - Total consolidado: MP-HAR-001 = 11.0 kg, MP-AGU-001 = 4.0 kg
     Designar::DynArray<ElementoReceta> insumos;
     receta.calcularMateriasPrimas(8.0, insumos);
@@ -457,7 +469,32 @@ void probarControlVencimientosFEFO()
     assert(!almacen.tienePerecederos());
     assert(almacen.totalPerecederos() == static_cast<size_t>(0));
 
-    std::cout << "[OK] Control de Vencimientos FEFO en DynHeap (Min-Heap)\n";
+    // B. Cierre de ciclo FEFO -> Catalogo (HashMap) -> Kardex (AVLTree)
+    {
+        SistemaPanaderia sisFefo;
+        sisFefo.registrarPerecedero(ProductoPanaderia("MP-HAR-PER", "Harina Perecedera", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                                      0, 0, 0, 0, 0, 1.0, 10, 2, {10, 11, 2026}, 2.00));
+        sisFefo.registrarPerecedero(ProductoPanaderia("MP-HAR-PER", "Harina Perecedera", TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                                      0, 0, 0, 0, 0, 1.0, 15, 2, {20, 11, 2026}, 2.00));
+        assert(sisFefo.totalPerecederos() == static_cast<size_t>(2));
+        ProductoPanaderia* enCat = sisFefo.buscarProducto("MP-HAR-PER");
+        assert(enCat != nullptr && enCat->getStockActual() == 25);
+        assert(enCat->getEsPerecedero());
+        assert(sisFefo.esInsumoOculto("MP-HAR-PER"));
+
+        ProductoPanaderia desp1 = sisFefo.despacharProximoAVencer();
+        assert(desp1.getSKU() == "MP-HAR-PER" && desp1.getStockActual() == 10);
+        assert(enCat->getStockActual() == 15); // Stock reducido en catálogo
+        assert(sisFefo.getKardex().totalMovimientos() == static_cast<size_t>(1));
+
+        ProductoPanaderia desp2 = sisFefo.despacharProximoAVencer();
+        assert(desp2.getSKU() == "MP-HAR-PER" && desp2.getStockActual() == 15);
+        assert(sisFefo.buscarProducto("MP-HAR-PER") == nullptr); // Removido al llegar a stock 0
+        assert(sisFefo.getKardex().totalMovimientos() == static_cast<size_t>(2));
+        assert(sisFefo.getKardex().verificarBalanceoAVL());
+    }
+
+    std::cout << "[OK] Control de Vencimientos FEFO en DynHeap (Min-Heap + ciclo stock/Kardex)\n";
 }
 
 // ============================================================================
@@ -474,21 +511,25 @@ void probarKardexAVL()
     NodoReceta* raiz = receta.buscarElemento("PAN-JAM-001");
     assert(raiz != nullptr);
 
-    receta.agregarElemento(raiz, ElementoReceta("SUB-REL-001", 0.45, "kg"));
+    assert(receta.agregarElemento(raiz, ElementoReceta("SUB-REL-001", 0.45, "kg")));
     NodoReceta* nodoRelleno = receta.buscarElemento("SUB-REL-001");
     assert(nodoRelleno != nullptr);
 
-    receta.agregarElemento(nodoRelleno, ElementoReceta("MP-JAM-001", 0.70, "kg"));
-    receta.agregarElemento(nodoRelleno, ElementoReceta("MP-TOC-001", 0.15, "kg"));
-    receta.agregarElemento(nodoRelleno, ElementoReceta("MP-PAS-001", 0.10, "kg"));
-    receta.agregarElemento(nodoRelleno, ElementoReceta("MP-ACE-001", 0.05, "kg"));
+    assert(receta.agregarElemento(nodoRelleno, ElementoReceta("MP-JAM-001", 0.70, "kg")));
+    assert(receta.agregarElemento(nodoRelleno, ElementoReceta("MP-TOC-001", 0.15, "kg")));
+    assert(receta.agregarElemento(nodoRelleno, ElementoReceta("MP-PAS-001", 0.10, "kg")));
+    assert(receta.agregarElemento(nodoRelleno, ElementoReceta("MP-ACE-001", 0.05, "kg")));
 
-    receta.agregarElemento(raiz, ElementoReceta("MP-HAR-001", 0.55, "kg"));
-    receta.agregarElemento(raiz, ElementoReceta("MP-MAR-001", 0.06, "kg"));
-    receta.agregarElemento(raiz, ElementoReceta("MP-AZU-001", 0.05, "kg"));
-    receta.agregarElemento(raiz, ElementoReceta("MP-AGU-001", 0.20, "kg"));
-    receta.agregarElemento(raiz, ElementoReceta("MP-LEV-001", 0.02, "kg"));
-    receta.agregarElemento(raiz, ElementoReceta("MP-PAP-001", 0.05, "kg"));
+    assert(receta.agregarElemento(raiz, ElementoReceta("SUB-MAS-JAM", 0.55, "kg", 0.95)));
+    NodoReceta* nodoMasa = receta.buscarElemento("SUB-MAS-JAM");
+    assert(nodoMasa != nullptr);
+    assert(receta.agregarElemento(nodoMasa, ElementoReceta("MP-HAR-001", 0.60, "kg")));
+    assert(receta.agregarElemento(nodoMasa, ElementoReceta("MP-MAR-001", 0.06, "kg")));
+    assert(receta.agregarElemento(nodoMasa, ElementoReceta("MP-AZU-001", 0.05, "kg")));
+    assert(receta.agregarElemento(nodoMasa, ElementoReceta("MP-AGU-001", 0.22, "kg")));
+    assert(receta.agregarElemento(nodoMasa, ElementoReceta("MP-LEV-001", 0.02, "kg")));
+    assert(receta.agregarElemento(nodoMasa, ElementoReceta("MP-PAP-001", 0.05, "kg")));
+    assert(receta.validarJerarquia());
 
     Designar::DynArray<ElementoReceta> insumosTotales;
     receta.calcularMateriasPrimas(10.0, insumosTotales);
@@ -548,7 +589,24 @@ void probarPersistenciaJSON()
     SistemaPanaderia sistemaUnificado;
     sistemaUnificado.cargarDatosPorDefecto();
 
-    assert(sistemaUnificado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+    // Tras cargarDatosPorDefecto(): 3 PAN-* + 4 MP-* (perecederos) = 7 productos en catálogo
+    assert(sistemaUnificado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
+    // Solo los 3 productos completos (PAN-*) deben ser vendibles
+    assert(sistemaUnificado.obtenerProductosVendibles().size() == static_cast<Designar::nat_t>(3));
+
+    // Validación de esInsumoOculto(): los MP-* creados por registrarPerecedero() son ocultos
+    assert(sistemaUnificado.esInsumoOculto("MP-LEV-001"));
+    assert(sistemaUnificado.esInsumoOculto("MP-JAM-001"));
+    assert(sistemaUnificado.esInsumoOculto("MP-LEC-001"));
+    assert(sistemaUnificado.esInsumoOculto("MP-MAR-001"));
+    // Los productos PAN-* NUNCA deben ser ocultos, aunque tengan fecha de vencimiento
+    assert(!sistemaUnificado.esInsumoOculto("PAN-JAM-001"));
+    assert(!sistemaUnificado.esInsumoOculto("PAN-CAN-001"));
+    assert(!sistemaUnificado.esInsumoOculto("PAN-CAM-001"));
+    // SKU inexistente o vacío no es oculto
+    assert(!sistemaUnificado.esInsumoOculto(""));
+    assert(!sistemaUnificado.esInsumoOculto("SKU-FANTASMA"));
+
     assert(sistemaUnificado.obtenerNombreSKU("PAN-JAM-001") == "Pan de Jamon Tradicional");
     assert(sistemaUnificado.obtenerNombreSKU("SUB-REL-001") == "Relleno Pan de Jamon");
     assert(sistemaUnificado.obtenerNombreSKU("MP-HAR-001") == "Harina Panadera");
@@ -569,8 +627,15 @@ void probarPersistenciaJSON()
     assert(recCargada != nullptr);
     recCargada->calcularMateriasPrimas(10.0, insumosRecCargada);
 
-    assert(sistemaCargado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+    // Tras recargar JSON: mismos 7 productos (3 PAN-* + 4 MP-*) y 3 vendibles
+    assert(sistemaCargado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
+    assert(sistemaCargado.obtenerProductosVendibles().size() == static_cast<Designar::nat_t>(3));
+
     assert(prodCargado != nullptr && prodCargado->getStockActual() == 45);
+    assert(casiIgual(prodCargado->getCostoUnitario(), 7.50));
+    assert(casiIgual(prodCargado->getPrecioVenta(), 12.50));
+    assert(casiIgual(prodCargado->getMargenUnitario(), 5.00));
+    assert(recCargada->validarJerarquia());
     assert(insumosRecCargada.size() == static_cast<Designar::nat_t>(10));
     assert(sistemaCargado.getLotes().size() == static_cast<Designar::nat_t>(1));
     assert(sistemaCargado.getLotes()[0].getCodigoLote() == "LOT-20261106-001");
@@ -579,6 +644,72 @@ void probarPersistenciaJSON()
     assert(sistemaCargado.consultarProximoAVencer().getSKU() == "MP-LEC-001");
     assert(sistemaCargado.getKardex().totalMovimientos() == static_cast<size_t>(5));
     assert(sistemaCargado.getKardex().verificarBalanceoAVL());
+
+    // Validación de esInsumoOculto() tras recarga JSON
+    assert(sistemaCargado.esInsumoOculto("MP-LEV-001"));
+    assert(sistemaCargado.esInsumoOculto("MP-JAM-001"));
+    assert(sistemaCargado.esInsumoOculto("MP-LEC-001"));
+    assert(sistemaCargado.esInsumoOculto("MP-MAR-001"));
+    assert(!sistemaCargado.esInsumoOculto("PAN-JAM-001"));
+    assert(!sistemaCargado.esInsumoOculto("PAN-CAN-001"));
+    assert(!sistemaCargado.esInsumoOculto("PAN-CAM-001"));
+
+    // Migración automática de JSON legacy (sin precioVenta y con MP-* directo en raíz)
+    {
+        const std::string rutaLegacy = "build/test_legacy_data.json";
+        std::ofstream outLeg(rutaLegacy);
+        assert(outLeg.is_open());
+        outLeg << "{\n"
+               << "  \"nombresSKU\": [],\n"
+               << "  \"productos\": [\n"
+               << "    {\"sku\": \"PAN-LEG-001\", \"nombre\": \"Pan Legacy\", \"tipoMasa\": 0, "
+               << "\"hidratacion\": 60, \"tiempoFermentacion\": 90, \"temperaturaFermentacion\": 28, "
+               << "\"tiempoHorneado\": 25, \"temperaturaHorneado\": 190, \"rendimientoMasa\": 0.9, "
+               << "\"stockActual\": 12, \"stockMinimo\": 3, "
+               << "\"fechaVencimiento\": {\"dia\": 20, \"mes\": 11, \"anio\": 2026}, "
+               << "\"costoUnitario\": 4.25, \"alergenos\": []}\n"
+               << "  ],\n"
+               << "  \"recetas\": [\n"
+               << "    {\"sku\": \"PAN-LEG-001\", \"nombre\": \"Pan Legacy\", \"nodosReceta\": [\n"
+               << "      {\"padreIndice\": -1, \"sku\": \"PAN-LEG-001\", \"cantidad\": 1, \"unidad\": \"kg\", \"rendimiento\": 0.9},\n"
+               << "      {\"padreIndice\": 0, \"sku\": \"MP-HAR-001\", \"cantidad\": 0.7, \"unidad\": \"kg\", \"rendimiento\": 1.0},\n"
+               << "      {\"padreIndice\": 0, \"sku\": \"MP-AGU-001\", \"cantidad\": 0.3, \"unidad\": \"kg\", \"rendimiento\": 1.0}\n"
+               << "    ]}\n"
+               << "  ],\n"
+               << "  \"lotes\": [], \"perecederos\": [], \"kardex\": []\n"
+               << "}\n";
+        outLeg.close();
+
+        SistemaPanaderia sisLegacy;
+        assert(sisLegacy.cargarDatosJSON(rutaLegacy));
+        std::filesystem::remove(rutaLegacy);
+
+        ProductoPanaderia* pLeg = sisLegacy.buscarProducto("PAN-LEG-001");
+        assert(pLeg != nullptr);
+        assert(casiIgual(pLeg->getCostoUnitario(), 4.25));
+        assert(casiIgual(pLeg->getPrecioVenta(), 4.25));
+
+        Receta* rLeg = sisLegacy.buscarReceta("PAN-LEG-001");
+        assert(rLeg != nullptr);
+        assert(rLeg->validarJerarquia());
+        Designar::DynArray<ElementoReceta> insLeg;
+        rLeg->calcularMateriasPrimas(9.0, insLeg);
+        assert(insLeg.size() == static_cast<Designar::nat_t>(2));
+    }
+    
+    // No se debe permitir vender un insumo oculto en el POS
+    assert(!sistemaCargado.registrarVentaPOS("MP-LEV-001", 1, {19, 11, 2026}));
+    assert(sistemaCargado.buscarProductoVendible("MP-LEV-001") == nullptr);
+
+    // Insumo con prefijo MP sin guion (ej. MP001): debe quedar oculto y no vendible
+    sistemaCargado.registrarPerecedero(ProductoPanaderia(
+        "MP001", "Insumo Sin Guion", TipoMasaBase::BLANDA_ENRIQUECIDA,
+        0, 0, 0, 0, 0, 1.0, 20, 5, {28, 11, 2026}, 3.00
+    ));
+    assert(sistemaCargado.esInsumoOculto("MP001"));
+    assert(sistemaCargado.buscarProductoVendible("MP001") == nullptr);
+    assert(sistemaCargado.obtenerProductosVendibles().size() == static_cast<Designar::nat_t>(3));
+    assert(!sistemaCargado.registrarVentaPOS("MP001", 1, {19, 11, 2026}));
 
     std::cout << "[OK] Persistencia JSON e integridad completa del sistema\n";
 }
@@ -678,13 +809,15 @@ void probarCasosBordeYMemoria()
             NodoReceta* raiz = r->getRaiz();
             assert(raiz != nullptr);
 
-            r->agregarElemento(nullptr, ElementoReceta("MP-NULO", 1.0, "kg"));
-            r->agregarElemento(raiz, ElementoReceta("SUB-BORDE", 0.5, "kg", 0.85));
+            assert(!r->agregarElemento(nullptr, ElementoReceta("MP-NULO", 1.0, "kg")));
+            assert(!r->agregarElemento(raiz, ElementoReceta("MP-SAL-001", 0.02, "kg")));
+            assert(r->agregarElemento(raiz, ElementoReceta("SUB-BORDE", 0.5, "kg", 0.85)));
             NodoReceta* sub = r->buscarElemento("SUB-BORDE");
             assert(sub != nullptr);
-            r->agregarElemento(sub, ElementoReceta("MP-HAR-001", 0.8, "kg"));
-            r->agregarElemento(sub, ElementoReceta("MP-AGU-001", 0.2, "kg"));
-            r->agregarElemento(raiz, ElementoReceta("MP-SAL-001", 0.02, "kg"));
+            assert(r->agregarElemento(sub, ElementoReceta("MP-HAR-001", 0.8, "kg")));
+            assert(r->agregarElemento(sub, ElementoReceta("MP-AGU-001", 0.2, "kg")));
+            assert(r->agregarElemento(sub, ElementoReceta("MP-SAL-001", 0.02, "kg")));
+            assert(r->validarJerarquia());
 
             Designar::DynArray<ElementoReceta> vacio;
             r->calcularMateriasPrimas(0.0, vacio);
@@ -707,7 +840,12 @@ void probarCasosBordeYMemoria()
         SistemaPanaderia sistema;
         sistema.cargarDatosPorDefecto();
         sistema.cargarDatosPorDefecto(); // Segunda recarga consecutiva sin fugar la primera
-        assert(sistema.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+
+        // Tras cargarDatosPorDefecto(): 3 PAN-* + 4 MP-* = 7 productos; 3 vendibles
+        assert(sistema.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
+        assert(sistema.obtenerProductosVendibles().size() == static_cast<Designar::nat_t>(3));
+        assert(sistema.esInsumoOculto("MP-LEV-001"));
+        assert(!sistema.esInsumoOculto("PAN-JAM-001"));
 
         for (int i = 0; i < 20; ++i)
         {
@@ -717,13 +855,15 @@ void probarCasosBordeYMemoria()
             assert(sistema.registrarProducto(p, true));
 
             auto* r1 = new Receta(*p);
-            r1->agregarElemento(r1->getRaiz(), ElementoReceta("MP-HAR-001", 0.7, "kg"));
+            assert(r1->agregarElemento(r1->getRaiz(), ElementoReceta("SUB-TMP-1", 1.0, "kg")));
+            assert(r1->agregarElemento(r1->buscarElemento("SUB-TMP-1"), ElementoReceta("MP-HAR-001", 0.7, "kg")));
             assert(sistema.registrarReceta(r1, true));
 
             // Reemplazo de receta con liberacion inmediata de r1
             assert(sistema.eliminarReceta(sku));
             auto* r2 = new Receta(*p);
-            r2->agregarElemento(r2->getRaiz(), ElementoReceta("MP-HAR-001", 0.8, "kg"));
+            assert(r2->agregarElemento(r2->getRaiz(), ElementoReceta("SUB-TMP-2", 1.0, "kg")));
+            assert(r2->agregarElemento(r2->buscarElemento("SUB-TMP-2"), ElementoReceta("MP-HAR-001", 0.8, "kg")));
             assert(sistema.registrarReceta(r2, true));
 
             // POS con stock 0, cantidad <= 0 o SKU inexistente
@@ -742,7 +882,8 @@ void probarCasosBordeYMemoria()
         ProductoPanaderia prodStack("STK-001", "Producto Stack", TipoMasaBase::INTEGRAL,
                                     65.0, 90, 27.0, 30, 200, 0.90, 5, 1, {20, 12, 2026}, 4.0);
         Receta recStack(prodStack);
-        recStack.agregarElemento(recStack.getRaiz(), ElementoReceta("MP-HAR-001", 0.9, "kg"));
+        assert(recStack.agregarElemento(recStack.getRaiz(), ElementoReceta("SUB-STK-001", 1.0, "kg")));
+        assert(recStack.agregarElemento(recStack.buscarElemento("SUB-STK-001"), ElementoReceta("MP-HAR-001", 0.9, "kg")));
         assert(sistema.registrarProducto(&prodStack, false));
         assert(sistema.registrarReceta(&recStack, false));
         assert(sistema.eliminarProducto("STK-001"));
@@ -777,6 +918,59 @@ void probarCasosBordeYMemoria()
             almacen.despacharProximoAVencer();
         }
         assert(almacen.totalPerecederos() == static_cast<size_t>(0));
+    }
+
+    // 9.5 Validacion de fecha en dominio y separacion costoUnitario / precioVenta
+    {
+        assert(fecha::esValida(29, 2, 2024));
+        assert(!fecha::esValida(29, 2, 2025));
+        assert(!fecha::esValida(31, 2, 2025));
+        assert(!fecha::esValida(31, 4, 2025));
+        assert(!fecha::esValida(1, 13, 2025));
+        assert(!fecha::esValida(0, 5, 2025));
+
+        bool lanzoFecha = false;
+        try { (void)fecha::crear(31, 2, 2025); }
+        catch (const std::invalid_argument&) { lanzoFecha = true; }
+        assert(lanzoFecha);
+
+        bool lanzoProd = false;
+        try
+        {
+            ProductoPanaderia bad("PAN-BAD", "Invalido", TipoMasaBase::INTEGRAL,
+                                  60, 60, 25, 20, 200, 0.9, 1, 1, {31, 2, 2025}, 5.0, 3.0);
+        }
+        catch (const std::invalid_argument&) { lanzoProd = true; }
+        assert(lanzoProd);
+
+        bool lanzoLote = false;
+        try { LoteProduccion badLote("LOT-BAD", "PAN-JAM-001", 5.0, {29, 2, 2025}); }
+        catch (const std::invalid_argument&) { lanzoLote = true; }
+        assert(lanzoLote);
+
+        LoteProduccion loteVal("LOT-VAL", "PAN-JAM-001", 5.0, {15, 11, 2026});
+        assert(!loteVal.registrarEvento("Horneado", "Fecha mala", "Tester", {31, 4, 2025}));
+        assert(loteVal.getNumeroEventos() == static_cast<size_t>(0));
+
+        KardexInventario kVal;
+        assert(!kVal.registrarMovimiento({31, 2, 2025}, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA, 10.0, "Mala"));
+        assert(kVal.estaVacio());
+
+        SistemaPanaderia sisVal;
+        sisVal.cargarDatosPorDefecto();
+        ProductoPanaderia* pJam = sisVal.buscarProducto("PAN-JAM-001");
+        assert(pJam != nullptr);
+        assert(casiIgual(pJam->getCostoUnitario(), 7.50));
+        assert(casiIgual(pJam->getPrecioVenta(), 12.50));
+        assert(casiIgual(pJam->getMargenUnitario(), 5.00));
+        const int stockPrev = pJam->getStockActual();
+        assert(!sisVal.registrarVentaPOS("PAN-JAM-001", 1, {31, 2, 2025}));
+        assert(pJam->getStockActual() == stockPrev);
+
+        GestionPerecederos almDef;
+        ProductoPanaderia prodSinFecha; // {0, 0, 0} -> no valida para FEFO
+        almDef.registrarPerecedero(prodSinFecha);
+        assert(!almDef.tienePerecederos());
     }
 
     std::cout << "[OK] Auditoria de memoria, destructores y casos borde (RAII, nullptr, stock 0, entradas invalidas)\n";

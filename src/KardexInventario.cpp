@@ -57,14 +57,19 @@ KardexInventario::KardexInventario()
 
 KardexInventario::~KardexInventario() = default;
 
-void KardexInventario::registrarMovimiento(const MovimientoKardex& movimiento)
+bool KardexInventario::registrarMovimiento(const MovimientoKardex& movimiento)
 {
+    if (!movimiento.fechaTransaccion.esValida())
+    {
+        return false;
+    }
     MovimientoKardex registro = movimiento;
     registro.idMovimiento = siguienteId++;
     arbolMovimientos.insert(registro);
+    return true;
 }
 
-void KardexInventario::registrarMovimiento(const fecha& fechaTransaccion,
+bool KardexInventario::registrarMovimiento(const fecha& fechaTransaccion,
                                            const std::string& codigoSKU,
                                            TipoMovimiento tipo,
                                            double cantidad,
@@ -78,7 +83,7 @@ void KardexInventario::registrarMovimiento(const fecha& fechaTransaccion,
         descripcion,
         0
     };
-    registrarMovimiento(nuevoMovimiento);
+    return registrarMovimiento(nuevoMovimiento);
 }
 
 void KardexInventario::registrarMovimientos(const Designar::DynArray<MovimientoKardex>& movimientos)

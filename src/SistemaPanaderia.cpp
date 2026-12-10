@@ -398,11 +398,14 @@ namespace
         const JsonValor* d = obj->buscar("dia");
         const JsonValor* m = obj->buscar("mes");
         const JsonValor* a = obj->buscar("anio");
-        return {
-            d ? d->comoEntero(1) : 1,
-            m ? m->comoEntero(1) : 1,
-            a ? a->comoEntero(2026) : 2026
-        };
+        const int dia  = d ? d->comoEntero(1) : 1;
+        const int mes  = m ? m->comoEntero(1) : 1;
+        const int anio = a ? a->comoEntero(2026) : 2026;
+        if (!fecha::esValida(dia, mes, anio))
+        {
+            return {1, 1, 2026};
+        }
+        return {dia, mes, anio};
     }
 
     void escribirProductoJSON(std::ostream& out, const ProductoPanaderia& p, const std::string& indent)
@@ -419,10 +422,12 @@ namespace
             << indent << "  \"rendimientoMasa\": " << p.getRendimientoMasa() << ",\n"
             << indent << "  \"stockActual\": " << p.getStockActual() << ",\n"
             << indent << "  \"stockMinimo\": " << p.getStockMinimo() << ",\n"
+            << indent << "  \"esPerecedero\": " << (p.getEsPerecedero() ? "true" : "false") << ",\n"
             << indent << "  \"fechaVencimiento\": ";
         escribirFechaJSON(out, p.getFechaVencimiento());
         out << ",\n"
             << indent << "  \"costoUnitario\": " << p.getCostoUnitario() << ",\n"
+            << indent << "  \"precioVenta\": " << p.getPrecioVenta() << ",\n"
             << indent << "  \"alergenos\": [";
         const Designar::DynArray<std::string>& alerg = p.getAlergenos();
         for (size_t i = 0; i < alerg.size(); ++i)
@@ -457,6 +462,10 @@ namespace
             tipoMasaInt = static_cast<int>(TipoMasaBase::BLANDA_ENRIQUECIDA);
         }
 
+        const double costoUnit = getNum("costoUnitario", 0.0);
+        const JsonValor* vPrecioVenta = obj.buscar("precioVenta");
+        const double precioVta = (vPrecioVenta != nullptr) ? vPrecioVenta->comoNumero(costoUnit) : costoUnit;
+
         ProductoPanaderia prod(
             getStr("sku", ""),
             getStr("nombre", ""),
@@ -470,9 +479,15 @@ namespace
             getInt("stockActual", 0),
             getInt("stockMinimo", 0),
             leerFechaJSON(obj.buscar("fechaVencimiento")),
-            getNum("costoUnitario", 0.0)
+            precioVta,
+            costoUnit
         );
 
+        const JsonValor* vPer = obj.buscar("esPerecedero");
+        if (vPer != nullptr && vPer->tipo == JsonTipo::Booleano)
+        {
+            prod.setEsPerecedero(vPer->valorBool);
+        }
         const JsonValor* alerg = obj.buscar("alergenos");
         if (alerg != nullptr && alerg->tipo == JsonTipo::Arreglo)
         {
@@ -564,6 +579,10 @@ namespace
         sistema.registrarNombreSKU("SUB-REL-001", "Relleno Pan de Jamon");
         sistema.registrarNombreSKU("SUB-PRE-001", "Prefermento / Esponja");
         sistema.registrarNombreSKU("SUB-MMA-001", "Masa Madre Activa");
+        sistema.registrarNombreSKU("SUB-MAS-JAM", "Masa Base Dulce Sobada");
+        sistema.registrarNombreSKU("SUB-MAS-CAN", "Masa Principal Canilla");
+        sistema.registrarNombreSKU("SUB-MAS-CAM", "Masa Rustica Base");
+        sistema.registrarNombreSKU("SUB-MAS-BASE", "Masa Base");
     }
 } // namespace
 
@@ -641,6 +660,8 @@ bool SistemaPanaderia::registrarProducto(ProductoPanaderia* producto, bool tomar
     {
         productosPropios.append(producto);
     }
+
+    cacheVendiblesValido = false;
 
     return true;
 }
@@ -727,6 +748,23 @@ const Designar::DynArray<ProductoPanaderia*>& SistemaPanaderia::obtenerListaProd
     return listaProductos;
 }
 
+const Designar::DynArray<ProductoPanaderia*>& SistemaPanaderia::obtenerProductosVendibles() const
+{
+    if (!cacheVendiblesValido)
+    {
+        cacheVendibles.clear();
+        for (Designar::nat_t i = 0; i < listaProductos.size(); ++i)
+        {
+            if (listaProductos[i] != nullptr && !esInsumoOculto(listaProductos[i]->getSKU()))
+            {
+                cacheVendibles.append(listaProductos[i]);
+            }
+        }
+        cacheVendiblesValido = true;
+    }
+    return cacheVendibles;
+}
+
 const Designar::HashMap<std::string, std::string>& SistemaPanaderia::obtenerCatalogoNombresSKU() const
 {
     return catalogoNombresSKU;
@@ -740,6 +778,19 @@ ProductoPanaderia* SistemaPanaderia::buscarProducto(const std::string& sku)
         return nullptr;
     }
     return *ptrProducto;
+}
+ProductoPanaderia* SistemaPanaderia::buscarProductoVendible(const std::string& sku)
+{
+    // 1. Buscar el producto en el catálogo (HashMap O(1))
+    ProductoPanaderia* prod = buscarProducto(sku);
+    
+    // 2. Si existe, verificar que no sea un insumo oculto
+    if (prod != nullptr && esInsumoOculto(sku))
+    {
+        return nullptr; // Es un insumo MP-*, no debe ser visible
+    }
+    
+    return prod;
 }
 
 Receta* SistemaPanaderia::buscarReceta(const std::string& sku)
@@ -775,6 +826,7 @@ bool SistemaPanaderia::eliminarProducto(const std::string& sku)
         }
     }
     listaProductos = std::move(nuevaLista);
+    cacheVendiblesValido = false;
 
     bool eraPropio = false;
     Designar::DynArray<ProductoPanaderia*> nuevosPropios;
@@ -955,12 +1007,12 @@ void SistemaPanaderia::mostrarArbolReceta(const std::string& sku) const
 
 bool SistemaPanaderia::registrarVentaPOS(const std::string& sku, int unidadesVendidas, const fecha& fechaVenta)
 {
-    if (unidadesVendidas <= 0)
+    if (unidadesVendidas <= 0 || !fechaVenta.esValida())
     {
         return false;
     }
 
-    ProductoPanaderia* prod = buscarProducto(sku);
+    ProductoPanaderia* prod = buscarProductoVendible(sku);
     if (prod == nullptr)
     {
         return false;
@@ -1090,7 +1142,46 @@ const KardexInventario& SistemaPanaderia::getKardex() const
 
 void SistemaPanaderia::registrarPerecedero(const ProductoPanaderia& prod)
 {
+    if (!prod.getFechaVencimiento().esValida() || prod.getSKU().rfind("MP", 0) != 0)
+    {
+        return; // Ignorar fechas invalidas o productos completos (PAN-*, etc.)
+    }
+
+    const std::string& sku = prod.getSKU();
+
+    // 1. Sincronizar con el catálogo de productos (HashMap O(1))
+    if (!sku.empty())
+    {
+        ProductoPanaderia* existente = buscarProducto(sku);
+        if (existente == nullptr)
+        {
+            // El perecedero NO existía: se crea como insumo puro.
+            // Solo en este caso se marca esPerecedero = true (se ocultara del POS).
+            auto* nuevo = new ProductoPanaderia(prod);
+            nuevo->setEsPerecedero(true);
+            if (!registrarProducto(nuevo, true))
+            {
+                delete nuevo;
+            }
+        }
+        else
+        {
+            // Ya existia como producto completo en el catalogo.
+            // NO se toca el flag esPerecedero para no ocultar un pan vendible.
+            // Solo se suma el stock del nuevo lote perecedero.
+            existente->aumentarStock(prod.getStockActual());
+        }
+
+        // Asegurar que el nombre descriptivo quede indexado en el diccionario SKU->Nombre
+        if (!prod.getNombre().empty())
+        {
+            registrarNombreSKU(sku, prod.getNombre());
+        }
+    }
+
+    // 2. Insertar en el Min-Heap FEFO (cola de prioridad por vencimiento)
     almacenPerecederos.registrarPerecedero(prod);
+    cacheVendiblesValido = false;
 }
 
 ProductoPanaderia SistemaPanaderia::consultarProximoAVencer() const
@@ -1100,12 +1191,65 @@ ProductoPanaderia SistemaPanaderia::consultarProximoAVencer() const
 
 ProductoPanaderia SistemaPanaderia::despacharProximoAVencer()
 {
-    return almacenPerecederos.despacharProximoAVencer();
+    // 1. Extraer el próximo a vencer del Min-Heap (política FEFO)
+    ProductoPanaderia despachado = almacenPerecederos.despacharProximoAVencer();
+
+    const std::string& sku = despachado.getSKU();
+
+    // 2. Cerrar el ciclo con el catálogo (HashMap) y el Kardex (AVLTree)
+    if (!sku.empty())
+    {
+        ProductoPanaderia* prodEnCatalogo = buscarProducto(sku);
+        if (prodEnCatalogo != nullptr)
+        {
+            // Cantidad a descontar: el stock del lote despachado, o 1 por defecto
+            const int cantidadDespachada = (despachado.getStockActual() > 0)
+                ? despachado.getStockActual()
+                : 1;
+
+            // 2a. Descontar stock en el catálogo
+            prodEnCatalogo->reducirStock(cantidadDespachada);
+
+            // 2b. Registrar egreso en el Kardex AVL
+            MovimientoKardex egreso;
+            egreso.fechaTransaccion = obtenerFechaActual();
+            egreso.codigoSKU        = sku;
+            egreso.tipo             = TipoMovimiento::EGRESO_PRODUCCION;
+            egreso.cantidad         = static_cast<double>(cantidadDespachada);
+            egreso.descripcion      = "Despacho FEFO: " + despachado.getNombre();
+            kardex.registrarMovimiento(egreso);
+
+            // 2c. Si el stock llegó a 0 y no se usa en recetas, eliminar del catálogo
+            if (prodEnCatalogo->getStockActual() == 0 && !existeReceta(sku))
+            {
+                eliminarProducto(sku);
+            }
+        }
+    }
+
+    return despachado;
 }
 
 bool SistemaPanaderia::tienePerecederos() const
 {
     return almacenPerecederos.tienePerecederos();
+}
+
+bool SistemaPanaderia::esInsumoOculto(const std::string& sku) const
+{
+    if (sku.empty())
+    {
+        return false;
+    }
+    ProductoPanaderia* prod = const_cast<SistemaPanaderia*>(this)->buscarProducto(sku);
+    if (prod == nullptr)
+    {
+        return false;
+    }
+    // Regla doble: flag esPerecedero Y prefijo MP- (materias primas)
+    // Un producto PAN- con esPerecedero=true por error NO se oculta.
+    const bool prefijoInsumo = (sku.rfind("MP", 0) == 0);
+    return prod->getEsPerecedero() && prefijoInsumo;
 }
 
 size_t SistemaPanaderia::totalPerecederos() const
@@ -1150,13 +1294,14 @@ void SistemaPanaderia::cargarDatosPorDefecto()
         50,
         10,
         {15, 11, 2026},
-        12.50
+        12.50, // Precio venta
+        7.50   // Costo produccion
     );
     auto* recetaPanJamon = new Receta(*panDeJamon);
     NodoReceta* raizJam = recetaPanJamon->buscarElemento("PAN-JAM-001");
     if (raizJam != nullptr)
     {
-        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("SUB-REL-001", 0.45, "kg"));
+        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("SUB-REL-001", 0.45, "kg", 1.00, TipoElementoReceta::SUB_RECETA));
         NodoReceta* nodoRelleno = recetaPanJamon->buscarElemento("SUB-REL-001");
         if (nodoRelleno != nullptr)
         {
@@ -1165,12 +1310,17 @@ void SistemaPanaderia::cargarDatosPorDefecto()
             recetaPanJamon->agregarElemento(nodoRelleno, ElementoReceta("MP-PAS-001", 0.10, "kg"));
             recetaPanJamon->agregarElemento(nodoRelleno, ElementoReceta("MP-ACE-001", 0.05, "kg"));
         }
-        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("MP-HAR-001", 0.55, "kg"));
-        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("MP-MAR-001", 0.06, "kg"));
-        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("MP-AZU-001", 0.05, "kg"));
-        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("MP-AGU-001", 0.20, "kg"));
-        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("MP-LEV-001", 0.02, "kg"));
-        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("MP-PAP-001", 0.05, "kg"));
+        recetaPanJamon->agregarElemento(raizJam, ElementoReceta("SUB-MAS-JAM", 0.55, "kg", 0.95, TipoElementoReceta::SUB_RECETA));
+        NodoReceta* nodoMasaJamon = recetaPanJamon->buscarElemento("SUB-MAS-JAM");
+        if (nodoMasaJamon != nullptr)
+        {
+            recetaPanJamon->agregarElemento(nodoMasaJamon, ElementoReceta("MP-HAR-001", 0.60, "kg"));
+            recetaPanJamon->agregarElemento(nodoMasaJamon, ElementoReceta("MP-AGU-001", 0.22, "kg"));
+            recetaPanJamon->agregarElemento(nodoMasaJamon, ElementoReceta("MP-MAR-001", 0.06, "kg"));
+            recetaPanJamon->agregarElemento(nodoMasaJamon, ElementoReceta("MP-AZU-001", 0.05, "kg"));
+            recetaPanJamon->agregarElemento(nodoMasaJamon, ElementoReceta("MP-PAP-001", 0.05, "kg"));
+            recetaPanJamon->agregarElemento(nodoMasaJamon, ElementoReceta("MP-LEV-001", 0.02, "kg"));
+        }
     }
 
     // 2. Producto y Receta 2: Pan Canilla Venezolano
@@ -1187,13 +1337,14 @@ void SistemaPanaderia::cargarDatosPorDefecto()
         120,
         30,
         {14, 11, 2026},
-        1.50
+        1.50, // Precio venta
+        0.85  // Costo produccion
     );
     auto* recetaCanilla = new Receta(*panCanilla);
     NodoReceta* raizCan = recetaCanilla->buscarElemento("PAN-CAN-001");
     if (raizCan != nullptr)
     {
-        recetaCanilla->agregarElemento(raizCan, ElementoReceta("SUB-PRE-001", 0.30, "kg"));
+        recetaCanilla->agregarElemento(raizCan, ElementoReceta("SUB-PRE-001", 0.30, "kg", 0.98, TipoElementoReceta::SUB_RECETA));
         NodoReceta* nodoPrefermento = recetaCanilla->buscarElemento("SUB-PRE-001");
         if (nodoPrefermento != nullptr)
         {
@@ -1201,10 +1352,15 @@ void SistemaPanaderia::cargarDatosPorDefecto()
             recetaCanilla->agregarElemento(nodoPrefermento, ElementoReceta("MP-AGU-001", 0.38, "kg"));
             recetaCanilla->agregarElemento(nodoPrefermento, ElementoReceta("MP-LEV-001", 0.02, "kg"));
         }
-        recetaCanilla->agregarElemento(raizCan, ElementoReceta("MP-HAR-001", 0.45, "kg"));
-        recetaCanilla->agregarElemento(raizCan, ElementoReceta("MP-AGU-001", 0.20, "kg"));
-        recetaCanilla->agregarElemento(raizCan, ElementoReceta("MP-SAL-001", 0.02, "kg"));
-        recetaCanilla->agregarElemento(raizCan, ElementoReceta("MP-MAN-001", 0.03, "kg"));
+        recetaCanilla->agregarElemento(raizCan, ElementoReceta("SUB-MAS-CAN", 0.70, "kg", 1.00, TipoElementoReceta::SUB_RECETA));
+        NodoReceta* nodoMasaCanilla = recetaCanilla->buscarElemento("SUB-MAS-CAN");
+        if (nodoMasaCanilla != nullptr)
+        {
+            recetaCanilla->agregarElemento(nodoMasaCanilla, ElementoReceta("MP-HAR-001", 0.64, "kg"));
+            recetaCanilla->agregarElemento(nodoMasaCanilla, ElementoReceta("MP-AGU-001", 0.29, "kg"));
+            recetaCanilla->agregarElemento(nodoMasaCanilla, ElementoReceta("MP-SAL-001", 0.03, "kg"));
+            recetaCanilla->agregarElemento(nodoMasaCanilla, ElementoReceta("MP-MAN-001", 0.04, "kg"));
+        }
     }
 
     // 3. Producto y Receta 3: Pan Campesino Masa Madre
@@ -1221,22 +1377,28 @@ void SistemaPanaderia::cargarDatosPorDefecto()
         35,
         10,
         {16, 11, 2026},
-        3.50
+        3.50, // Precio venta
+        2.10  // Costo produccion
     );
     auto* recetaCampesino = new Receta(*panCampesino);
     NodoReceta* raizCam = recetaCampesino->buscarElemento("PAN-CAM-001");
     if (raizCam != nullptr)
     {
-        recetaCampesino->agregarElemento(raizCam, ElementoReceta("SUB-MMA-001", 0.25, "kg"));
+        recetaCampesino->agregarElemento(raizCam, ElementoReceta("SUB-MMA-001", 0.25, "kg", 1.00, TipoElementoReceta::SUB_RECETA));
         NodoReceta* nodoMasaMadre = recetaCampesino->buscarElemento("SUB-MMA-001");
         if (nodoMasaMadre != nullptr)
         {
             recetaCampesino->agregarElemento(nodoMasaMadre, ElementoReceta("MP-HAR-001", 0.50, "kg"));
             recetaCampesino->agregarElemento(nodoMasaMadre, ElementoReceta("MP-AGU-001", 0.50, "kg"));
         }
-        recetaCampesino->agregarElemento(raizCam, ElementoReceta("MP-HAR-001", 0.50, "kg"));
-        recetaCampesino->agregarElemento(raizCam, ElementoReceta("MP-AGU-001", 0.23, "kg"));
-        recetaCampesino->agregarElemento(raizCam, ElementoReceta("MP-SAL-001", 0.02, "kg"));
+        recetaCampesino->agregarElemento(raizCam, ElementoReceta("SUB-MAS-CAM", 0.75, "kg", 1.00, TipoElementoReceta::SUB_RECETA));
+        NodoReceta* nodoMasaCampesino = recetaCampesino->buscarElemento("SUB-MAS-CAM");
+        if (nodoMasaCampesino != nullptr)
+        {
+            recetaCampesino->agregarElemento(nodoMasaCampesino, ElementoReceta("MP-HAR-001", 0.66, "kg"));
+            recetaCampesino->agregarElemento(nodoMasaCampesino, ElementoReceta("MP-AGU-001", 0.31, "kg"));
+            recetaCampesino->agregarElemento(nodoMasaCampesino, ElementoReceta("MP-SAL-001", 0.03, "kg"));
+        }
     }
 
     registrarProducto(panDeJamon, true);
@@ -1257,14 +1419,19 @@ void SistemaPanaderia::cargarDatosPorDefecto()
     registrarLote(lote1);
 
     // 5. Almacén de Perecederos inicial (Min-Heap FEFO)
-    registrarPerecedero(ProductoPanaderia("MP-LEV-001", "Levadura Fresca en Pasta", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                          0, 0, 0, 0, 0, 1.0, 20, 5, {12, 11, 2026}, 1.20));
-    registrarPerecedero(ProductoPanaderia("MP-JAM-001", "Jamon Ahumado Especial", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                          0, 0, 0, 0, 0, 1.0, 50, 10, {20, 11, 2026}, 8.50));
-    registrarPerecedero(ProductoPanaderia("MP-LEC-001", "Leche Pasteurizada Completa", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                          0, 0, 0, 0, 0, 1.0, 30, 5, {8, 11, 2026}, 1.80));
-    registrarPerecedero(ProductoPanaderia("MP-MAR-001", "Margarina con Sal", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                          0, 0, 0, 0, 0, 1.0, 40, 10, {25, 12, 2026}, 3.00));
+    // Se registran como insumos puros (esPerecedero=true) para que no aparezcan en POS.
+    registrarPerecedero(ProductoPanaderia("MP-LEV-001", "Levadura Fresca en Pasta",
+                                        TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                        0, 0, 0, 0, 0, 1.0, 20, 5, {12, 11, 2026}, 1.20));
+    registrarPerecedero(ProductoPanaderia("MP-JAM-001", "Jamon Ahumado Especial",
+                                        TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                        0, 0, 0, 0, 0, 1.0, 50, 10, {20, 11, 2026}, 8.50));
+    registrarPerecedero(ProductoPanaderia("MP-LEC-001", "Leche Pasteurizada Completa",
+                                        TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                        0, 0, 0, 0, 0, 1.0, 30, 5, {8, 11, 2026}, 1.80));
+    registrarPerecedero(ProductoPanaderia("MP-MAR-001", "Margarina con Sal",
+                                        TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                        0, 0, 0, 0, 0, 1.0, 40, 10, {25, 12, 2026}, 3.00));
 
     // 6. Precarga inicial de entradas en el Kardex de Inventario (Árbol AVL)
     registrarMovimientoInventario({{1, 11, 2026}, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA,
@@ -1367,7 +1534,8 @@ bool SistemaPanaderia::guardarDatosJSON(const std::string& rutaArchivo) const
                 << ", \"sku\": \"" << escaparJSON(elem.getCodigoSKU()) << "\""
                 << ", \"cantidad\": " << elem.getCantidad()
                 << ", \"unidad\": \"" << escaparJSON(elem.getUnidadMedida()) << "\""
-                << ", \"rendimiento\": " << elem.getFactorRendimiento() << "}";
+                << ", \"rendimiento\": " << elem.getFactorRendimiento()
+                << ", \"tipo\": " << static_cast<int>(elem.getTipo()) << "}";
         }
         out << "\n      ]\n    }";
     }
@@ -1482,7 +1650,7 @@ bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)
     kardex = KardexInventario();
     almacenPerecederos = GestionPerecederos();
     limpiarMemoriaPropia();
-
+    cacheVendiblesValido = false;
     registrarNombresBaseSKU(*this);
 
     // 1. Nombres por SKU
@@ -1571,10 +1739,23 @@ bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)
 
             if (arrNodos != nullptr && arrNodos->tipo == JsonTipo::Arreglo && !arrNodos->arreglo.empty())
             {
+                const size_t totalNodos = arrNodos->arreglo.size();
+                std::vector<bool> tieneHijos(totalNodos, false);
+                for (size_t j = 1; j < totalNodos; ++j)
+                {
+                    const JsonValor* vPadre = arrNodos->arreglo[j].buscar("padreIndice");
+                    const int pIdx = vPadre ? vPadre->comoEntero(0) : 0;
+                    if (pIdx >= 0 && static_cast<size_t>(pIdx) < totalNodos)
+                    {
+                        tieneHijos[static_cast<size_t>(pIdx)] = true;
+                    }
+                }
+
                 std::vector<NodoReceta*> nodosCreados;
                 nodosCreados.push_back(receta->getRaiz());
+                NodoReceta* subRecetaLegacy = nullptr;
 
-                for (size_t j = 1; j < arrNodos->arreglo.size(); ++j)
+                for (size_t j = 1; j < totalNodos; ++j)
                 {
                     const JsonValor& nodoJson = arrNodos->arreglo[j];
                     const JsonValor* vPadre = nodoJson.buscar("padreIndice");
@@ -1582,6 +1763,7 @@ bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)
                     const JsonValor* vCant = nodoJson.buscar("cantidad");
                     const JsonValor* vUnid = nodoJson.buscar("unidad");
                     const JsonValor* vRend = nodoJson.buscar("rendimiento");
+                    const JsonValor* vTipo = nodoJson.buscar("tipo");
 
                     int padreIdx = vPadre ? vPadre->comoEntero(0) : 0;
                     std::string nSku = vNSku ? vNSku->comoCadena() : "";
@@ -1589,16 +1771,60 @@ bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)
                     std::string nUnid = vUnid ? vUnid->comoCadena("kg") : "kg";
                     double nRend = vRend ? vRend->comoNumero(1.0) : 1.0;
 
+                    TipoElementoReceta nTipo = TipoElementoReceta::MATERIA_PRIMA;
+                    if (vTipo != nullptr)
+                    {
+                        const int tipoInt = vTipo->comoEntero(static_cast<int>(TipoElementoReceta::MATERIA_PRIMA));
+                        if (tipoInt == static_cast<int>(TipoElementoReceta::SUB_RECETA))
+                        {
+                            nTipo = TipoElementoReceta::SUB_RECETA;
+                        }
+                        else if (tipoInt == static_cast<int>(TipoElementoReceta::MATERIA_PRIMA))
+                        {
+                            nTipo = TipoElementoReceta::MATERIA_PRIMA;
+                        }
+                    }
+                    else
+                    {
+                        nTipo = (tieneHijos[j] || nSku.rfind("SUB-", 0) == 0)
+                                    ? TipoElementoReceta::SUB_RECETA
+                                    : TipoElementoReceta::MATERIA_PRIMA;
+                    }
+
                     NodoReceta* padre = (padreIdx >= 0 && static_cast<size_t>(padreIdx) < nodosCreados.size())
                                             ? nodosCreados[static_cast<size_t>(padreIdx)]
                                             : receta->getRaiz();
 
-                    receta->agregarElemento(padre, ElementoReceta(nSku, nCant, nUnid, nRend));
+                    // Migración automática para JSON antiguos:
+                    // si un ingrediente directo colgaba de la raíz, se agrupa bajo SUB-MAS-BASE.
+                    if (padre == receta->getRaiz() && nTipo != TipoElementoReceta::SUB_RECETA)
+                    {
+                        if (subRecetaLegacy == nullptr)
+                        {
+                            receta->agregarElemento(
+                                receta->getRaiz(),
+                                ElementoReceta("SUB-MAS-BASE", 1.0, "kg", 1.0, TipoElementoReceta::SUB_RECETA)
+                            );
+                            subRecetaLegacy = receta->buscarElemento("SUB-MAS-BASE");
+                            registrarNombreSKU("SUB-MAS-BASE", "Masa Base");
+                        }
+                        if (subRecetaLegacy != nullptr)
+                        {
+                            padre = subRecetaLegacy;
+                        }
+                    }
+
+                    const bool agregado = receta->agregarElemento(
+                        padre, ElementoReceta(nSku, nCant, nUnid, nRend, nTipo)
+                    );
 
                     NodoReceta* ultimoHijo = nullptr;
-                    for (NodoReceta::ChildrenIterator it(*padre); it.has_current(); it.next())
+                    if (agregado)
                     {
-                        ultimoHijo = it.get_current();
+                        for (NodoReceta::ChildrenIterator it(*padre); it.has_current(); it.next())
+                        {
+                            ultimoHijo = it.get_current();
+                        }
                     }
                     nodosCreados.push_back(ultimoHijo != nullptr ? ultimoHijo : receta->getRaiz());
                 }
@@ -1668,10 +1894,13 @@ bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)
                 continue;
             }
             ProductoPanaderia per = leerProductoJSON(item);
-            if (!per.getSKU().empty())
+            if (!per.getSKU().empty()&&per.getSKU().rfind("MP", 0)==0)
             {
                 registrarNombreSKU(per.getSKU(), per.getNombre());
-                registrarPerecedero(per);
+                // Inserción directa en el heap: el stock ya fue cargado desde la
+                // sección "productos" si el SKU existe en el catálogo, evitando
+                // duplicar existencias al recargar el JSON.
+                almacenPerecederos.registrarPerecedero(per);
             }
         }
     }
