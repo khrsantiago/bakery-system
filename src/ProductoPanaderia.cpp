@@ -1,19 +1,30 @@
 #include "ProductoPanaderia.hpp"
+#include <iomanip>
 
 ProductoPanaderia::ProductoPanaderia(): tipoMasaBase(TipoMasaBase::BLANDA_ENRIQUECIDA), porcentajeHidratacion(0.0), tiempoFermentacion(0), temperaturaFermentacion(0.0),
       tiempoHorneado(0), temperaturaHorneado(0), rendimientoMasa(1.0),
-      stockActual(0), stockMinimo(0), fechaVencimiento{0, 0, 0}, costoUnitario(0.0), esPerecedero(false) {}
+      stockActual(0), stockMinimo(0), fechaVencimiento{0, 0, 0}, costoUnitario(0.0), precioVenta(0.0), esPerecedero(false) {}
 
 ProductoPanaderia::ProductoPanaderia(std::string sku, std::string nom, TipoMasaBase masa,
                                      double hidratacion, int tFerm, double tempFerm,
                                      int tHorn, int tempHorn, double rendimiento,
-                                     int stockAct, int stockMin, fecha fVenc, double precio)
+                                     int stockAct, int stockMin, fecha fVenc,
+                                     double precio, double costoProd)
     : codigoSKU(sku), nombre(nom), tipoMasaBase(masa),
       porcentajeHidratacion(hidratacion), tiempoFermentacion(tFerm),
       temperaturaFermentacion(tempFerm), tiempoHorneado(tHorn),
       temperaturaHorneado(tempHorn), rendimientoMasa(rendimiento),
       stockActual(stockAct), stockMinimo(stockMin),
-      fechaVencimiento(fVenc), costoUnitario(precio), esPerecedero(false) {}
+      fechaVencimiento(fVenc),
+      costoUnitario((costoProd < 0.0) ? ((precio < 0.0) ? 0.0 : precio) : costoProd),
+      precioVenta((precio < 0.0) ? 0.0 : precio),
+      esPerecedero(false)
+{
+    if (!fVenc.esValida() && !(fVenc == fecha{0, 0, 0}))
+    {
+        throw std::invalid_argument("Fecha de vencimiento invalida en ProductoPanaderia");
+    }
+}
 
 void ProductoPanaderia::reducirStock(int cantidad)
 {
@@ -62,8 +73,15 @@ void ProductoPanaderia::mostrarInfo() const
               << "Tipo Masa: " << getTipoMasaNombre() << " | Hidratacion: " << porcentajeHidratacion << "%\n"
               << "Fermentacion: " << tiempoFermentacion << " min a " << temperaturaFermentacion << "C\n"
               << "Horneado: " << tiempoHorneado << " min a " << temperaturaHorneado << "C\n"
-              << "Rendimiento Masa: " << rendimientoMasa << "\n"
-              << "Stock: " << stockActual << " (Min: " << stockMinimo << ")\n"
+              << "Rendimiento Masa: " << rendimientoMasa << "\n";
+    std::ios_base::fmtflags oldFlags = std::cout.flags();
+    std::streamsize oldPrec = std::cout.precision();
+    std::cout << std::fixed << std::setprecision(2)
+              << "Costo Prod.: $" << costoUnitario
+              << " | Precio Venta: $" << precioVenta << "\n";
+    std::cout.flags(oldFlags);
+    std::cout.precision(oldPrec);
+    std::cout << "Stock: " << stockActual << " (Min: " << stockMinimo << ")\n"
               << "Vencimiento: " << fechaVencimiento.dia << "/"
               << fechaVencimiento.mes << "/" << fechaVencimiento.anio << "\n"
               << "Alergenos: ";

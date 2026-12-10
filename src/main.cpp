@@ -99,7 +99,7 @@ namespace
         }
         std::istringstream iss(linea);
         int d = 0, m = 0, a = 0;
-        if (iss >> d >> m >> a && d >= 1 && d <= 31 && m >= 1 && m <= 12 && a >= 1900)
+        if (iss >> d >> m >> a && fecha::esValida(d, m, a))
         {
             return {d, m, a};
         }
@@ -192,7 +192,7 @@ namespace
                 std::cout << "  [" << (i + 1) << "] "
                           << p->getSKU() << " | " << p->getNombre()
                           << " | Stock: " << p->getStockActual()
-                          << " | $" << std::fixed << std::setprecision(2) << p->getCostoUnitario()
+                          << " | $" << std::fixed << std::setprecision(2) << p->getPrecioVenta()
                           << " | Receta: " << tieneReceta << "\n";
             }
             std::cout << std::defaultfloat << std::setprecision(6);
@@ -299,89 +299,87 @@ namespace
         int componentesAgregados = 0;
 
         std::cout << "\n==================================================\n";
-        std::cout << " CREACION DE RECETA PARA: " << producto->getNombre()
+        std::cout << " CREACION DE RECETA (BOTTOM-UP) PARA: " << producto->getNombre()
                   << " (" << producto->getSKU() << ")\n";
+        std::cout << " Regla: todo hijo directo de la raiz debe ser una sub-receta.\n";
         std::cout << "==================================================\n";
         mostrarInsumosConocidos(sistema);
 
         bool editando = true;
         while (editando)
         {
-            std::cout << "\n Acciones de armado de receta:\n";
-            std::cout << "  1. Agregar ingrediente directo a la masa principal\n";
-            std::cout << "  2. Agregar subproducto (ej. relleno/prefermento) con ingredientes\n";
-            std::cout << "  3. Ver arbol actual de la receta\n";
-            std::cout << "  4. Guardar receta y finalizar\n";
-            std::cout << "  5. Cancelar\n";
+            std::cout << "\n Acciones de armado Bottom-Up:\n";
+            std::cout << "  1. Definir sub-receta (ej. masa base, relleno, prefermento) con sus insumos\n";
+            std::cout << "  2. Ver arbol actual y resumen de insumos\n";
+            std::cout << "  3. Guardar receta y finalizar\n";
+            std::cout << "  4. Cancelar\n";
 
-            int acc = leerEntero(" Seleccione una opcion [1-5]: ", 4);
+            int acc = leerEntero(" Seleccione una opcion [1-4]: ", 3);
             if (acc == 1)
             {
-                std::string skuIng = leerLinea("   SKU del ingrediente (ej. MP-HAR-001): ");
-                if (skuIng.empty())
-                {
-                    std::cout << "   [!] El SKU del ingrediente no puede estar vacio.\n";
-                    continue;
-                }
-                asegurarNombreSKU(sistema, skuIng);
-                double cant = leerDouble("   Cantidad por kg de producto (ej. 0.55): ", 0.10);
-                std::string um = leerLinea("   Unidad de medida [kg]: ", "kg");
-
-                if (cant <= 0.0)
-                {
-                    std::cout << "   [!] La cantidad debe ser mayor que 0.\n";
-                    continue;
-                }
-                nuevaReceta->agregarElemento(raiz, ElementoReceta(skuIng, cant, um));
-                ++componentesAgregados;
-                std::cout << "   [+] Agregado: " << skuIng << " ("
-                          << sistema.obtenerNombreSKU(skuIng) << ") = " << cant << " " << um << "\n";
-            }
-            else if (acc == 2)
-            {
-                std::string skuSub = leerLinea("   SKU del subproducto (ej. SUB-REL-002): ");
+                std::string skuSub = leerLinea("   SKU de la sub-receta (ej. SUB-MAS-001): ");
                 if (skuSub.empty())
                 {
-                    std::cout << "   [!] El SKU del subproducto no puede estar vacio.\n";
+                    std::cout << "   [!] El SKU de la sub-receta no puede estar vacio.\n";
                     continue;
+                }
+                if (skuSub.rfind("SUB-", 0) != 0)
+                {
+                    skuSub = "SUB-" + skuSub;
+                    std::cout << "   [i] Prefijo normalizado a sub-receta: " << skuSub << "\n";
                 }
                 asegurarNombreSKU(sistema, skuSub);
-                double cantSub = leerDouble("   Cantidad del subproducto por kg de producto (ej. 0.30): ", 0.25);
-                double rendSub = leerDouble("   Factor de rendimiento del subproducto [1.0]: ", 1.0);
+                double cantSub = leerDouble("   Cantidad de esta sub-receta por kg final (ej. 0.55): ", 0.50);
+                double rendSub = leerDouble("   Factor de rendimiento de la sub-receta (0.1 - 1.0) [1.0]: ", 1.0);
                 std::string umSub = leerLinea("   Unidad de medida [kg]: ", "kg");
 
-                if (cantSub <= 0.0)
+                if (cantSub <= 0.0 || rendSub <= 0.0 || rendSub > 1.0)
                 {
-                    std::cout << "   [!] La cantidad debe ser mayor que 0.\n";
+                    std::cout << "   [!] Cantidad o rendimiento invalido.\n";
                     continue;
                 }
 
-                nuevaReceta->agregarElemento(raiz, ElementoReceta(skuSub, cantSub, umSub, rendSub));
+                if (!nuevaReceta->agregarElemento(
+                        raiz, ElementoReceta(skuSub, cantSub, umSub, rendSub, TipoElementoReceta::SUB_RECETA)))
+                {
+                    std::cout << "   [!] No se pudo agregar la sub-receta bajo la raiz.\n";
+                    continue;
+                }
                 NodoReceta* nodoSub = nuevaReceta->buscarElemento(skuSub);
+                int hijosSub = 0;
                 if (nodoSub != nullptr)
                 {
                     while (true)
                     {
-                        std::string skuHijo = leerLinea("     SKU ingrediente del subproducto (ENTER para terminar): ");
+                        std::string skuHijo = leerLinea("     SKU materia prima de la sub-receta (ENTER para terminar): ");
                         if (skuHijo.empty())
                         {
                             break;
                         }
                         asegurarNombreSKU(sistema, skuHijo);
-                        double cantHijo = leerDouble("     Cantidad por kg de subproducto: ", 0.10);
+                        double cantHijo = leerDouble("     Cantidad por kg de sub-receta: ", 0.10);
                         std::string umHijo = leerLinea("     Unidad de medida [kg]: ", "kg");
-                        if (cantHijo > 0.0)
+                        if (cantHijo > 0.0 &&
+                            nuevaReceta->agregarElemento(
+                                nodoSub, ElementoReceta(skuHijo, cantHijo, umHijo, 1.0, TipoElementoReceta::MATERIA_PRIMA)))
                         {
-                            nuevaReceta->agregarElemento(nodoSub, ElementoReceta(skuHijo, cantHijo, umHijo));
                             ++componentesAgregados;
-                            std::cout << "     [+] Sub-ingrediente agregado: " << skuHijo
+                            ++hijosSub;
+                            std::cout << "     [+] Materia prima agregada: " << skuHijo
                                       << " (" << sistema.obtenerNombreSKU(skuHijo) << ")\n";
                         }
                     }
                 }
-                ++componentesAgregados;
+                if (hijosSub > 0)
+                {
+                    ++componentesAgregados;
+                }
+                else
+                {
+                    std::cout << "   [!] La sub-receta '" << skuSub << "' no recibio materias primas.\n";
+                }
             }
-            else if (acc == 3)
+            else if (acc == 2)
             {
                 std::cout << "\n Vista previa de '" << producto->getNombre() << "':\n";
                 Designar::DynArray<ElementoReceta> preview;
@@ -400,11 +398,11 @@ namespace
                     }
                 }
             }
-            else if (acc == 4)
+            else if (acc == 3)
             {
-                if (componentesAgregados == 0)
+                if (componentesAgregados == 0 || !nuevaReceta->validarJerarquia())
                 {
-                    std::cout << " [!] Agregue al menos un ingrediente antes de guardar la receta.\n";
+                    std::cout << " [!] La receta debe tener al menos una sub-receta con materias primas.\n";
                     continue;
                 }
                 if (sistema.existeReceta(producto->getSKU()))
@@ -422,7 +420,7 @@ namespace
                 std::cout << "\n[!] Error al registrar la receta.\n";
                 return false;
             }
-            else if (acc == 5)
+            else if (acc == 4)
             {
                 delete nuevaReceta;
                 std::cout << " [i] Creacion de receta cancelada.\n";
@@ -503,8 +501,8 @@ int main()
                         std::cout << "\n Producto seleccionado: " << prod->getNombre()
                                   << " (" << prod->getSKU() << ")\n";
                         std::cout << " Stock disponible: " << prod->getStockActual()
-                                  << " | Precio unitario: $" << std::fixed << std::setprecision(2)
-                                  << prod->getCostoUnitario() << std::defaultfloat << std::setprecision(6) << "\n";
+                                  << " | Precio de venta: $" << std::fixed << std::setprecision(2)
+                                  << prod->getPrecioVenta() << std::defaultfloat << std::setprecision(6) << "\n";
 
                         if (prod->getStockActual() <= 0)
                         {
@@ -515,7 +513,7 @@ int main()
                             int cant = leerEntero(" Unidades a vender [1]: ", 1);
                             if (sistema.registrarVentaPOS(prod->getSKU(), cant))
                             {
-                                double total = static_cast<double>(cant) * prod->getCostoUnitario();
+                                double total = static_cast<double>(cant) * prod->getPrecioVenta();
                                 std::cout << "\n[+] VENTA REGISTRADA EN POS Y KARDEX AVL\n";
                                 std::cout << "    Producto       : " << prod->getNombre() << " (" << prod->getSKU() << ")\n";
                                 std::cout << "    Cantidad       : " << cant << "\n";
@@ -673,11 +671,12 @@ int main()
                         int stockAct = leerEntero(" Stock inicial (unidades) [20]: ", 20);
                         int stockMin = leerEntero(" Stock minimo (unidades) [5]: ", 5);
                         fecha fVenc = leerFecha(" Fecha de vencimiento (Dia Mes Anio) [30 11 2026]: ", {30, 11, 2026});
-                        double costo = leerDouble(" Precio / Costo unitario ($) [5.00]: ", 5.00);
+                        double costoProd = leerDouble(" Costo de produccion unitario ($) [3.00]: ", 3.00);
+                        double precioVenta = leerDouble(" Precio de venta al publico ($) [5.00]: ", 5.00);
 
                         ProductoPanaderia* nuevo = new ProductoPanaderia(
                             sku, nombre, masa, hidratacion, tFerm, tempFerm,
-                            tHorn, tempHorn, rend, stockAct, stockMin, fVenc, costo
+                            tHorn, tempHorn, rend, stockAct, stockMin, fVenc, precioVenta, costoProd
                         );
 
                         if (sistema.registrarProducto(nuevo, true))

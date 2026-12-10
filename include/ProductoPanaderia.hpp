@@ -3,10 +3,42 @@
 
 #include <string>
 #include <iostream>
+#include <stdexcept>
 #include <array.hpp>
 struct fecha
 {
     int dia,mes,anio;
+    static bool esBisiesto(int a)
+    {
+        return (a % 4 == 0 && a % 100 != 0) || (a % 400 == 0);
+    }
+    static int diasEnMes(int m, int a)
+    {
+        static const int dias[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        if (m < 1 || m > 12) return 0;
+        if (m == 2 && esBisiesto(a)) return 29;
+        return dias[m - 1];
+    }
+    static bool esValida(int d, int m, int a)
+    {
+        if (a < 1900 || a > 2200 || m < 1 || m > 12 || d < 1)
+        {
+            return false;
+        }
+        return d <= diasEnMes(m, a);
+    }
+    bool esValida() const
+    {
+        return esValida(dia, mes, anio);
+    }
+    static fecha crear(int d, int m, int a)
+    {
+        if (!esValida(d, m, a))
+        {
+            throw std::invalid_argument("Fecha invalida en el dominio");
+        }
+        return {d, m, a};
+    }
     bool operator<(const fecha &f) const
     {
         if (anio != f.anio) return anio < f.anio;
@@ -62,10 +94,11 @@ private:
     int stockMinimo;
     fecha fechaVencimiento;
     double costoUnitario;
+    double precioVenta;
     bool esPerecedero = false;
 public:
     ProductoPanaderia();
-    ProductoPanaderia(std::string sku, std::string nom, TipoMasaBase masa, double hidratacion, int tFerm, double tempFerm, int tHorn, int tempHorn, double rendimiento, int stockAct, int stockMin, fecha fVenc, double precio = 0.0);
+    ProductoPanaderia(std::string sku, std::string nom, TipoMasaBase masa, double hidratacion, int tFerm, double tempFerm, int tHorn, int tempHorn, double rendimiento, int stockAct, int stockMin, fecha fVenc, double precio = 0.0, double costoProd = -1.0);
     
     std::string getSKU() const { return codigoSKU; }
     std::string getNombre() const { return nombre; }
@@ -81,10 +114,14 @@ public:
     int getStockMinimo() const { return stockMinimo; }
     fecha getFechaVencimiento() const { return fechaVencimiento; }
     double getCostoUnitario() const { return costoUnitario; }
+    double getPrecioVenta() const { return precioVenta; }
+    double getMargenUnitario() const { return precioVenta - costoUnitario; }
     const Designar::DynArray<std::string>& getAlergenos() const { return alergenos; }
     bool getEsPerecedero() const { return esPerecedero; }
 
     void setStockActual(int nuevoStock) { stockActual = (nuevoStock < 0) ? 0 : nuevoStock; }
+    void setCostoUnitario(double nuevoCosto) { costoUnitario = (nuevoCosto < 0.0) ? 0.0 : nuevoCosto; }
+    void setPrecioVenta(double nuevoPrecio) { precioVenta = (nuevoPrecio < 0.0) ? 0.0 : nuevoPrecio; }
     void setEsPerecedero(bool valor) { esPerecedero = valor; }
     
     void reducirStock(int cantidad);

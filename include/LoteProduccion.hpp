@@ -45,10 +45,10 @@ public:
     double getCantidadPlanificada() const { return cantidadPlanificada; }
     fecha getFechaElaboracion() const { return fechaElaboracion; }
 
-    // Registra un evento al final de la lista cronológica
-    void registrarEvento(const std::string& etapa, const std::string& desc,
+    // Registra un evento al final de la lista cronológica (valida la fecha)
+    bool registrarEvento(const std::string& etapa, const std::string& desc,
                          const std::string& resp, const fecha& f);
-    void registrarEvento(const EventoTrazabilidad& evento);
+    bool registrarEvento(const EventoTrazabilidad& evento);
 
     // Muestra toda la línea de tiempo de auditoría
     void mostrarHistorialTrazabilidad() const;

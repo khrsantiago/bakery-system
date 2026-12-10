@@ -29,11 +29,11 @@ public:
     // REGISTRO DE MOVIMIENTOS EN EL AVL — Complejidad O(log n)
     // =========================================================================
 
-    // Registra un movimiento individual asignándole su ID secuencial en el Kardex
-    void registrarMovimiento(const MovimientoKardex& movimiento);
+    // Registra un movimiento individual asignándole su ID secuencial en el Kardex (valida fecha)
+    bool registrarMovimiento(const MovimientoKardex& movimiento);
 
     // Sobrecarga conveniente para construir y registrar el movimiento directamente
-    void registrarMovimiento(const fecha& fechaTransaccion,
+    bool registrarMovimiento(const fecha& fechaTransaccion,
                              const std::string& codigoSKU,
                              TipoMovimiento tipo,
                              double cantidad,
