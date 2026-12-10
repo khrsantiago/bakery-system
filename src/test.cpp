@@ -696,6 +696,20 @@ void probarPersistenciaJSON()
         rLeg->calcularMateriasPrimas(9.0, insLeg);
         assert(insLeg.size() == static_cast<Designar::nat_t>(2));
     }
+    
+    // No se debe permitir vender un insumo oculto en el POS
+    assert(!sistemaCargado.registrarVentaPOS("MP-LEV-001", 1, {19, 11, 2026}));
+    assert(sistemaCargado.buscarProductoVendible("MP-LEV-001") == nullptr);
+
+    // Insumo con prefijo MP sin guion (ej. MP001): debe quedar oculto y no vendible
+    sistemaCargado.registrarPerecedero(ProductoPanaderia(
+        "MP001", "Insumo Sin Guion", TipoMasaBase::BLANDA_ENRIQUECIDA,
+        0, 0, 0, 0, 0, 1.0, 20, 5, {28, 11, 2026}, 3.00
+    ));
+    assert(sistemaCargado.esInsumoOculto("MP001"));
+    assert(sistemaCargado.buscarProductoVendible("MP001") == nullptr);
+    assert(sistemaCargado.obtenerProductosVendibles().size() == static_cast<Designar::nat_t>(3));
+    assert(!sistemaCargado.registrarVentaPOS("MP001", 1, {19, 11, 2026}));
 
     std::cout << "[OK] Persistencia JSON e integridad completa del sistema\n";
 }

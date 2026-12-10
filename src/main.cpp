@@ -26,6 +26,18 @@ namespace
         return texto.substr(inicio, fin - inicio + 1);
     }
 
+    std::string aMayusculas(std::string texto)
+    {
+        for (char& ch : texto)
+        {
+            if (ch >= 'a' && ch <= 'z')
+            {
+                ch = static_cast<char>(ch - 'a' + 'A');
+            }
+        }
+        return texto;
+    }
+
     std::string leerLinea(const std::string& prompt, const std::string& porDefecto = "")
     {
         std::cout << prompt;
@@ -644,7 +656,7 @@ int main()
 
                 if (subopc == 1)
                 {
-                    std::string sku = leerLinea("\n Ingrese el SKU del nuevo producto (ej. PAN-GOL-001): ");
+                    std::string sku = aMayusculas(leerLinea("\n Ingrese el SKU del nuevo producto (ej. PAN-GOL-001): "));
                     if (sku.empty())
                     {
                         std::cout << "[!] El codigo SKU no puede estar vacio.\n";
@@ -653,6 +665,10 @@ int main()
                     {
                         std::cout << "[!] ERROR: Ya existe un producto registrado con el SKU '" << sku
                                   << "' (" << sistema.obtenerNombreSKU(sku) << "). Registro cancelado.\n";
+                    }
+                    else if (sku.rfind("MP", 0) == 0 || sku.rfind("SUB", 0) == 0)
+                    {
+                        std::cout << "[!] Los codigos 'MP...' y 'SUB...' son para insumos/subproductos. Use la opcion 5 (Perecederos).\n";
                     }
                     else
                     {
@@ -868,8 +884,12 @@ int main()
                 }
                 else if (subopc == 3)
                 {
-                    std::string skuPer = leerLinea(" SKU del insumo perecedero (ej. MP-LEC-001): ");
-                    if (!skuPer.empty())
+                    std::string skuPer = aMayusculas(leerLinea(" SKU del insumo perecedero (ej. MP-LEC-001): "));
+                    if (skuPer.empty() || skuPer.rfind("MP", 0) != 0)
+                    {
+                        std::cout << "[!] El codigo del insumo debe empezar con 'MP'. Operacion cancelada.\n";
+                    }
+                    else
                     {
                         asegurarNombreSKU(sistema, skuPer);
                         std::string nomPer = sistema.obtenerNombreSKU(skuPer);

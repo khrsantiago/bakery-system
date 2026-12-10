@@ -1012,7 +1012,7 @@ bool SistemaPanaderia::registrarVentaPOS(const std::string& sku, int unidadesVen
         return false;
     }
 
-    ProductoPanaderia* prod = buscarProducto(sku);
+    ProductoPanaderia* prod = buscarProductoVendible(sku);
     if (prod == nullptr)
     {
         return false;
@@ -1142,7 +1142,7 @@ const KardexInventario& SistemaPanaderia::getKardex() const
 
 void SistemaPanaderia::registrarPerecedero(const ProductoPanaderia& prod)
 {
-    if (!prod.getFechaVencimiento().esValida() || prod.getSKU().rfind("MP-", 0) != 0)
+    if (!prod.getFechaVencimiento().esValida() || prod.getSKU().rfind("MP", 0) != 0)
     {
         return; // Ignorar fechas invalidas o productos completos (PAN-*, etc.)
     }
@@ -1248,7 +1248,7 @@ bool SistemaPanaderia::esInsumoOculto(const std::string& sku) const
     }
     // Regla doble: flag esPerecedero Y prefijo MP- (materias primas)
     // Un producto PAN- con esPerecedero=true por error NO se oculta.
-    const bool prefijoInsumo = (sku.rfind("MP-", 0) == 0);
+    const bool prefijoInsumo = (sku.rfind("MP", 0) == 0);
     return prod->getEsPerecedero() && prefijoInsumo;
 }
 
