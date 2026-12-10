@@ -419,6 +419,7 @@ namespace
             << indent << "  \"rendimientoMasa\": " << p.getRendimientoMasa() << ",\n"
             << indent << "  \"stockActual\": " << p.getStockActual() << ",\n"
             << indent << "  \"stockMinimo\": " << p.getStockMinimo() << ",\n"
+            << indent << "  \"esPerecedero\": " << (p.getEsPerecedero() ? "true" : "false") << ",\n"
             << indent << "  \"fechaVencimiento\": ";
         escribirFechaJSON(out, p.getFechaVencimiento());
         out << ",\n"
@@ -473,6 +474,11 @@ namespace
             getNum("costoUnitario", 0.0)
         );
 
+        const JsonValor* vPer = obj.buscar("esPerecedero");
+        if (vPer != nullptr && vPer->tipo == JsonTipo::Booleano)
+        {
+            prod.setEsPerecedero(vPer->valorBool);
+        }
         const JsonValor* alerg = obj.buscar("alergenos");
         if (alerg != nullptr && alerg->tipo == JsonTipo::Arreglo)
         {
@@ -642,6 +648,8 @@ bool SistemaPanaderia::registrarProducto(ProductoPanaderia* producto, bool tomar
         productosPropios.append(producto);
     }
 
+    cacheVendiblesValido = false;
+
     return true;
 }
 
@@ -727,6 +735,23 @@ const Designar::DynArray<ProductoPanaderia*>& SistemaPanaderia::obtenerListaProd
     return listaProductos;
 }
 
+const Designar::DynArray<ProductoPanaderia*>& SistemaPanaderia::obtenerProductosVendibles() const
+{
+    if (!cacheVendiblesValido)
+    {
+        cacheVendibles.clear();
+        for (Designar::nat_t i = 0; i < listaProductos.size(); ++i)
+        {
+            if (listaProductos[i] != nullptr && !esInsumoOculto(listaProductos[i]->getSKU()))
+            {
+                cacheVendibles.append(listaProductos[i]);
+            }
+        }
+        cacheVendiblesValido = true;
+    }
+    return cacheVendibles;
+}
+
 const Designar::HashMap<std::string, std::string>& SistemaPanaderia::obtenerCatalogoNombresSKU() const
 {
     return catalogoNombresSKU;
@@ -740,6 +765,19 @@ ProductoPanaderia* SistemaPanaderia::buscarProducto(const std::string& sku)
         return nullptr;
     }
     return *ptrProducto;
+}
+ProductoPanaderia* SistemaPanaderia::buscarProductoVendible(const std::string& sku)
+{
+    // 1. Buscar el producto en el catálogo (HashMap O(1))
+    ProductoPanaderia* prod = buscarProducto(sku);
+    
+    // 2. Si existe, verificar que no sea un insumo oculto
+    if (prod != nullptr && esInsumoOculto(sku))
+    {
+        return nullptr; // Es un insumo MP-*, no debe ser visible
+    }
+    
+    return prod;
 }
 
 Receta* SistemaPanaderia::buscarReceta(const std::string& sku)
@@ -775,6 +813,7 @@ bool SistemaPanaderia::eliminarProducto(const std::string& sku)
         }
     }
     listaProductos = std::move(nuevaLista);
+    cacheVendiblesValido = false;
 
     bool eraPropio = false;
     Designar::DynArray<ProductoPanaderia*> nuevosPropios;
@@ -1090,7 +1129,45 @@ const KardexInventario& SistemaPanaderia::getKardex() const
 
 void SistemaPanaderia::registrarPerecedero(const ProductoPanaderia& prod)
 {
+    if (prod.getSKU().rfind("MP", 0) != 0) {
+        return; // Ignorar productos completos (PAN-*, etc.)
+    }
+
+    const std::string& sku = prod.getSKU();
+
+    // 1. Sincronizar con el catálogo de productos (HashMap O(1))
+    if (!sku.empty())
+    {
+        ProductoPanaderia* existente = buscarProducto(sku);
+        if (existente == nullptr)
+        {
+            // El perecedero NO existía: se crea como insumo puro.
+            // Solo en este caso se marca esPerecedero = true (se ocultara del POS).
+            auto* nuevo = new ProductoPanaderia(prod);
+            nuevo->setEsPerecedero(true);
+            if (!registrarProducto(nuevo, true))
+            {
+                delete nuevo;
+            }
+        }
+        else
+        {
+            // Ya existia como producto completo en el catalogo.
+            // NO se toca el flag esPerecedero para no ocultar un pan vendible.
+            // Solo se suma el stock del nuevo lote perecedero.
+            existente->aumentarStock(prod.getStockActual());
+        }
+
+        // Asegurar que el nombre descriptivo quede indexado en el diccionario SKU->Nombre
+        if (!prod.getNombre().empty())
+        {
+            registrarNombreSKU(sku, prod.getNombre());
+        }
+    }
+
+    // 2. Insertar en el Min-Heap FEFO (cola de prioridad por vencimiento)
     almacenPerecederos.registrarPerecedero(prod);
+    cacheVendiblesValido = false;
 }
 
 ProductoPanaderia SistemaPanaderia::consultarProximoAVencer() const
@@ -1100,12 +1177,65 @@ ProductoPanaderia SistemaPanaderia::consultarProximoAVencer() const
 
 ProductoPanaderia SistemaPanaderia::despacharProximoAVencer()
 {
-    return almacenPerecederos.despacharProximoAVencer();
+    // 1. Extraer el próximo a vencer del Min-Heap (política FEFO)
+    ProductoPanaderia despachado = almacenPerecederos.despacharProximoAVencer();
+
+    const std::string& sku = despachado.getSKU();
+
+    // 2. Cerrar el ciclo con el catálogo (HashMap) y el Kardex (AVLTree)
+    if (!sku.empty())
+    {
+        ProductoPanaderia* prodEnCatalogo = buscarProducto(sku);
+        if (prodEnCatalogo != nullptr)
+        {
+            // Cantidad a descontar: el stock del lote despachado, o 1 por defecto
+            const int cantidadDespachada = (despachado.getStockActual() > 0)
+                ? despachado.getStockActual()
+                : 1;
+
+            // 2a. Descontar stock en el catálogo
+            prodEnCatalogo->reducirStock(cantidadDespachada);
+
+            // 2b. Registrar egreso en el Kardex AVL
+            MovimientoKardex egreso;
+            egreso.fechaTransaccion = obtenerFechaActual();
+            egreso.codigoSKU        = sku;
+            egreso.tipo             = TipoMovimiento::EGRESO_PRODUCCION;
+            egreso.cantidad         = static_cast<double>(cantidadDespachada);
+            egreso.descripcion      = "Despacho FEFO: " + despachado.getNombre();
+            kardex.registrarMovimiento(egreso);
+
+            // 2c. Si el stock llegó a 0 y no se usa en recetas, eliminar del catálogo
+            if (prodEnCatalogo->getStockActual() == 0 && !existeReceta(sku))
+            {
+                eliminarProducto(sku);
+            }
+        }
+    }
+
+    return despachado;
 }
 
 bool SistemaPanaderia::tienePerecederos() const
 {
     return almacenPerecederos.tienePerecederos();
+}
+
+bool SistemaPanaderia::esInsumoOculto(const std::string& sku) const
+{
+    if (sku.empty())
+    {
+        return false;
+    }
+    ProductoPanaderia* prod = const_cast<SistemaPanaderia*>(this)->buscarProducto(sku);
+    if (prod == nullptr)
+    {
+        return false;
+    }
+    // Regla doble: flag esPerecedero Y prefijo MP- (materias primas)
+    // Un producto PAN- con esPerecedero=true por error NO se oculta.
+    const bool prefijoInsumo = (sku.rfind("MP-", 0) == 0);
+    return prod->getEsPerecedero() && prefijoInsumo;
 }
 
 size_t SistemaPanaderia::totalPerecederos() const
@@ -1257,14 +1387,19 @@ void SistemaPanaderia::cargarDatosPorDefecto()
     registrarLote(lote1);
 
     // 5. Almacén de Perecederos inicial (Min-Heap FEFO)
-    registrarPerecedero(ProductoPanaderia("MP-LEV-001", "Levadura Fresca en Pasta", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                          0, 0, 0, 0, 0, 1.0, 20, 5, {12, 11, 2026}, 1.20));
-    registrarPerecedero(ProductoPanaderia("MP-JAM-001", "Jamon Ahumado Especial", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                          0, 0, 0, 0, 0, 1.0, 50, 10, {20, 11, 2026}, 8.50));
-    registrarPerecedero(ProductoPanaderia("MP-LEC-001", "Leche Pasteurizada Completa", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                          0, 0, 0, 0, 0, 1.0, 30, 5, {8, 11, 2026}, 1.80));
-    registrarPerecedero(ProductoPanaderia("MP-MAR-001", "Margarina con Sal", TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                          0, 0, 0, 0, 0, 1.0, 40, 10, {25, 12, 2026}, 3.00));
+    // Se registran como insumos puros (esPerecedero=true) para que no aparezcan en POS.
+    registrarPerecedero(ProductoPanaderia("MP-LEV-001", "Levadura Fresca en Pasta",
+                                        TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                        0, 0, 0, 0, 0, 1.0, 20, 5, {12, 11, 2026}, 1.20));
+    registrarPerecedero(ProductoPanaderia("MP-JAM-001", "Jamon Ahumado Especial",
+                                        TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                        0, 0, 0, 0, 0, 1.0, 50, 10, {20, 11, 2026}, 8.50));
+    registrarPerecedero(ProductoPanaderia("MP-LEC-001", "Leche Pasteurizada Completa",
+                                        TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                        0, 0, 0, 0, 0, 1.0, 30, 5, {8, 11, 2026}, 1.80));
+    registrarPerecedero(ProductoPanaderia("MP-MAR-001", "Margarina con Sal",
+                                        TipoMasaBase::BLANDA_ENRIQUECIDA,
+                                        0, 0, 0, 0, 0, 1.0, 40, 10, {25, 12, 2026}, 3.00));
 
     // 6. Precarga inicial de entradas en el Kardex de Inventario (Árbol AVL)
     registrarMovimientoInventario({{1, 11, 2026}, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA,
@@ -1482,7 +1617,7 @@ bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)
     kardex = KardexInventario();
     almacenPerecederos = GestionPerecederos();
     limpiarMemoriaPropia();
-
+    cacheVendiblesValido = false;
     registrarNombresBaseSKU(*this);
 
     // 1. Nombres por SKU
@@ -1668,10 +1803,13 @@ bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)
                 continue;
             }
             ProductoPanaderia per = leerProductoJSON(item);
-            if (!per.getSKU().empty())
+            if (!per.getSKU().empty()&&per.getSKU().rfind("MP", 0)==0)
             {
                 registrarNombreSKU(per.getSKU(), per.getNombre());
-                registrarPerecedero(per);
+                // Inserción directa en el heap: el stock ya fue cargado desde la
+                // sección "productos" si el SKU existe en el catálogo, evitando
+                // duplicar existencias al recargar el JSON.
+                almacenPerecederos.registrarPerecedero(per);
             }
         }
     }

@@ -82,8 +82,10 @@ public:
     fecha getFechaVencimiento() const { return fechaVencimiento; }
     double getCostoUnitario() const { return costoUnitario; }
     const Designar::DynArray<std::string>& getAlergenos() const { return alergenos; }
+    bool getEsPerecedero() const { return esPerecedero; }
 
     void setStockActual(int nuevoStock) { stockActual = (nuevoStock < 0) ? 0 : nuevoStock; }
+    void setEsPerecedero(bool valor) { esPerecedero = valor; }
     
     void reducirStock(int cantidad);
     void aumentarStock(int cantidad);

@@ -35,6 +35,10 @@ private:
     // Min-Heap para gestión FEFO de insumos perecederos
     GestionPerecederos almacenPerecederos;
 
+    // Cache de productos vendibles (invalidación lazy)
+    mutable Designar::DynArray<ProductoPanaderia*> cacheVendibles;
+    mutable bool cacheVendiblesValido = false;
+
     void limpiarMemoriaPropia();
     
 public:
@@ -54,6 +58,7 @@ public:
     bool existeProducto(const std::string& sku) const;
     bool existeReceta(const std::string& sku) const;
     const Designar::DynArray<ProductoPanaderia*>& obtenerListaProductos() const;
+    const Designar::DynArray<ProductoPanaderia*>& obtenerProductosVendibles() const;
     const Designar::HashMap<std::string, std::string>& obtenerCatalogoNombresSKU() const;
 
     // =========================================================================
@@ -61,6 +66,8 @@ public:
     // =========================================================================
 
     ProductoPanaderia* buscarProducto(const std::string& sku);
+
+    ProductoPanaderia* buscarProductoVendible(const std::string& sku);
 
     Receta* buscarReceta(const std::string& sku);
 
@@ -113,6 +120,7 @@ public:
     ProductoPanaderia consultarProximoAVencer() const;
     ProductoPanaderia despacharProximoAVencer();
     bool tienePerecederos() const;
+    bool esInsumoOculto(const std::string& sku) const;
     size_t totalPerecederos() const;
     GestionPerecederos& getAlmacenPerecederos();
     const GestionPerecederos& getAlmacenPerecederos() const;

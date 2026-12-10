@@ -548,7 +548,24 @@ void probarPersistenciaJSON()
     SistemaPanaderia sistemaUnificado;
     sistemaUnificado.cargarDatosPorDefecto();
 
-    assert(sistemaUnificado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+    // Tras cargarDatosPorDefecto(): 3 PAN-* + 4 MP-* (perecederos) = 7 productos en catálogo
+    assert(sistemaUnificado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
+    // Solo los 3 productos completos (PAN-*) deben ser vendibles
+    assert(sistemaUnificado.obtenerProductosVendibles().size() == static_cast<Designar::nat_t>(3));
+
+    // Validación de esInsumoOculto(): los MP-* creados por registrarPerecedero() son ocultos
+    assert(sistemaUnificado.esInsumoOculto("MP-LEV-001"));
+    assert(sistemaUnificado.esInsumoOculto("MP-JAM-001"));
+    assert(sistemaUnificado.esInsumoOculto("MP-LEC-001"));
+    assert(sistemaUnificado.esInsumoOculto("MP-MAR-001"));
+    // Los productos PAN-* NUNCA deben ser ocultos, aunque tengan fecha de vencimiento
+    assert(!sistemaUnificado.esInsumoOculto("PAN-JAM-001"));
+    assert(!sistemaUnificado.esInsumoOculto("PAN-CAN-001"));
+    assert(!sistemaUnificado.esInsumoOculto("PAN-CAM-001"));
+    // SKU inexistente o vacío no es oculto
+    assert(!sistemaUnificado.esInsumoOculto(""));
+    assert(!sistemaUnificado.esInsumoOculto("SKU-FANTASMA"));
+
     assert(sistemaUnificado.obtenerNombreSKU("PAN-JAM-001") == "Pan de Jamon Tradicional");
     assert(sistemaUnificado.obtenerNombreSKU("SUB-REL-001") == "Relleno Pan de Jamon");
     assert(sistemaUnificado.obtenerNombreSKU("MP-HAR-001") == "Harina Panadera");
@@ -569,7 +586,10 @@ void probarPersistenciaJSON()
     assert(recCargada != nullptr);
     recCargada->calcularMateriasPrimas(10.0, insumosRecCargada);
 
-    assert(sistemaCargado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+    // Tras recargar JSON: mismos 7 productos (3 PAN-* + 4 MP-*) y 3 vendibles
+    assert(sistemaCargado.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
+    assert(sistemaCargado.obtenerProductosVendibles().size() == static_cast<Designar::nat_t>(3));
+
     assert(prodCargado != nullptr && prodCargado->getStockActual() == 45);
     assert(insumosRecCargada.size() == static_cast<Designar::nat_t>(10));
     assert(sistemaCargado.getLotes().size() == static_cast<Designar::nat_t>(1));
@@ -579,6 +599,15 @@ void probarPersistenciaJSON()
     assert(sistemaCargado.consultarProximoAVencer().getSKU() == "MP-LEC-001");
     assert(sistemaCargado.getKardex().totalMovimientos() == static_cast<size_t>(5));
     assert(sistemaCargado.getKardex().verificarBalanceoAVL());
+
+    // Validación de esInsumoOculto() tras recarga JSON
+    assert(sistemaCargado.esInsumoOculto("MP-LEV-001"));
+    assert(sistemaCargado.esInsumoOculto("MP-JAM-001"));
+    assert(sistemaCargado.esInsumoOculto("MP-LEC-001"));
+    assert(sistemaCargado.esInsumoOculto("MP-MAR-001"));
+    assert(!sistemaCargado.esInsumoOculto("PAN-JAM-001"));
+    assert(!sistemaCargado.esInsumoOculto("PAN-CAN-001"));
+    assert(!sistemaCargado.esInsumoOculto("PAN-CAM-001"));
 
     std::cout << "[OK] Persistencia JSON e integridad completa del sistema\n";
 }
@@ -707,7 +736,12 @@ void probarCasosBordeYMemoria()
         SistemaPanaderia sistema;
         sistema.cargarDatosPorDefecto();
         sistema.cargarDatosPorDefecto(); // Segunda recarga consecutiva sin fugar la primera
-        assert(sistema.obtenerListaProductos().size() == static_cast<Designar::nat_t>(3));
+
+        // Tras cargarDatosPorDefecto(): 3 PAN-* + 4 MP-* = 7 productos; 3 vendibles
+        assert(sistema.obtenerListaProductos().size() == static_cast<Designar::nat_t>(7));
+        assert(sistema.obtenerProductosVendibles().size() == static_cast<Designar::nat_t>(3));
+        assert(sistema.esInsumoOculto("MP-LEV-001"));
+        assert(!sistema.esInsumoOculto("PAN-JAM-001"));
 
         for (int i = 0; i < 20; ++i)
         {
