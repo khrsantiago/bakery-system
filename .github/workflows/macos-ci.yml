@@ -1,0 +1,55 @@
+name: Bakery System - macOS CI
+
+on:
+  push:
+    branches: [ "*" ]
+  pull_request:
+
+jobs:
+  build-and-verify-macos:
+    runs-on: macos-latest
+
+    steps:
+      - name: Descargar código fuente (con submódulos si usas DeSiGNAR)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Instalar SDL2 con Homebrew
+        run: |
+          brew install sdl2
+          echo "/opt/homebrew/bin" >> $GITHUB_PATH
+
+      - name: Compilar GUI, Tests y CLI
+        run: |
+          make all
+          make bin/test
+          make bin/cli
+
+      - name: Ejecutar Tests Automatizados
+        run: make test
+
+      - name: Probar GUI y tomar captura de pantalla
+        run: |
+          ./bin/gui &
+          GUI_PID=$!
+          sleep 3
+          screencapture -x bakery_gui_macos.png
+          kill $GUI_PID || true
+
+      - name: Probar modo técnico (--tecnico)
+        run: |
+          ./bin/gui --tecnico &
+          TECH_PID=$!
+          sleep 3
+          screencapture -x bakery_tech_macos.png
+          kill $TECH_PID || true
+
+      - name: Subir capturas de pantalla
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-bakery-macos
+          path: |
+            bakery_gui_macos.png
+            bakery_tech_macos.png
