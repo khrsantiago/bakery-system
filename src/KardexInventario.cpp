@@ -17,7 +17,15 @@ namespace
     {
         Designar::DynArray<MovimientoKardex> resultado;
 
-        if (arbol.is_empty() || fechaFin < fechaInicio)
+        fecha finEfectivo = fechaFin;
+        if (finEfectivo.hora == 0 && finEfectivo.minuto == 0 && finEfectivo.segundo == 0)
+        {
+            finEfectivo.hora = 23;
+            finEfectivo.minuto = 59;
+            finEfectivo.segundo = 59;
+        }
+
+        if (arbol.is_empty() || finEfectivo < fechaInicio)
         {
             return resultado;
         }
@@ -34,8 +42,8 @@ namespace
             }
 
             // El recorrido in-order visita en orden cronológico ascendente:
-            // al superar fechaFin ningún nodo posterior pertenecerá al rango.
-            if (fechaFin < mov.fechaTransaccion)
+            // al superar finEfectivo ningún nodo posterior pertenecerá al rango.
+            if (finEfectivo < mov.fechaTransaccion)
             {
                 break;
             }

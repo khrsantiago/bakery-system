@@ -2,6 +2,7 @@
 #define MOVIMIENTO_KARDEX_HPP
 
 #include <cstddef>
+#include <cstdio>
 #include <string>
 #include <iostream>
 #include "ProductoPanaderia.hpp" // Provee la struct fecha
@@ -49,7 +50,11 @@ struct MovimientoKardex {
     // Método auxiliar para imprimir el movimiento en consola
     void mostrarInfo() const
     {
-        std::cout << "[" << fechaTransaccion.dia << "/" << fechaTransaccion.mes << "/" << fechaTransaccion.anio << "] "
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%02d/%02d/%04d %02d:%02d:%02d",
+                      fechaTransaccion.dia, fechaTransaccion.mes, fechaTransaccion.anio,
+                      fechaTransaccion.hora, fechaTransaccion.minuto, fechaTransaccion.segundo);
+        std::cout << "[" << buf << "] "
                   << "[" << tipoMovimientoToString(tipo) << "] "
                   << "SKU: " << codigoSKU
                   << " | Cantidad: " << cantidad

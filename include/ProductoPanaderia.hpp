@@ -7,7 +7,13 @@
 #include <array.hpp>
 struct fecha
 {
-    int dia,mes,anio;
+    int dia = 0;
+    int mes = 0;
+    int anio = 0;
+    int hora = 0;
+    int minuto = 0;
+    int segundo = 0;
+
     static bool esBisiesto(int a)
     {
         return (a % 4 == 0 && a % 100 != 0) || (a % 400 == 0);
@@ -19,6 +25,10 @@ struct fecha
         if (m == 2 && esBisiesto(a)) return 29;
         return dias[m - 1];
     }
+    static bool esHoraValida(int h, int min, int seg)
+    {
+        return h >= 0 && h <= 23 && min >= 0 && min <= 59 && seg >= 0 && seg <= 59;
+    }
     static bool esValida(int d, int m, int a)
     {
         if (a < 1900 || a > 2200 || m < 1 || m > 12 || d < 1)
@@ -27,27 +37,35 @@ struct fecha
         }
         return d <= diasEnMes(m, a);
     }
+    static bool esValida(int d, int m, int a, int h, int min, int seg)
+    {
+        return esValida(d, m, a) && esHoraValida(h, min, seg);
+    }
     bool esValida() const
     {
-        return esValida(dia, mes, anio);
+        return esValida(dia, mes, anio, hora, minuto, segundo);
     }
-    static fecha crear(int d, int m, int a)
+    static fecha crear(int d, int m, int a, int h = 0, int min = 0, int seg = 0)
     {
-        if (!esValida(d, m, a))
+        if (!esValida(d, m, a, h, min, seg))
         {
-            throw std::invalid_argument("Fecha invalida en el dominio");
+            throw std::invalid_argument("Fecha u hora invalida en el dominio");
         }
-        return {d, m, a};
+        return {d, m, a, h, min, seg};
     }
     bool operator<(const fecha &f) const
     {
-        if (anio != f.anio) return anio < f.anio;
-        if (mes != f.mes)   return mes < f.mes;
-        return dia < f.dia;
+        if (anio != f.anio)       return anio < f.anio;
+        if (mes != f.mes)         return mes < f.mes;
+        if (dia != f.dia)         return dia < f.dia;
+        if (hora != f.hora)       return hora < f.hora;
+        if (minuto != f.minuto)   return minuto < f.minuto;
+        return segundo < f.segundo;
     }
     bool operator==(const fecha &f) const
     {
-        return dia == f.dia && mes == f.mes && anio == f.anio;
+        return dia == f.dia && mes == f.mes && anio == f.anio &&
+               hora == f.hora && minuto == f.minuto && segundo == f.segundo;
     }
 };
 

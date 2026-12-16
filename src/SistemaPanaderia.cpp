@@ -386,7 +386,8 @@ namespace
 
     void escribirFechaJSON(std::ostream& out, const fecha& f)
     {
-        out << "{\"dia\": " << f.dia << ", \"mes\": " << f.mes << ", \"anio\": " << f.anio << "}";
+        out << "{\"dia\": " << f.dia << ", \"mes\": " << f.mes << ", \"anio\": " << f.anio
+            << ", \"hora\": " << f.hora << ", \"minuto\": " << f.minuto << ", \"segundo\": " << f.segundo << "}";
     }
 
     fecha leerFechaJSON(const JsonValor* obj)
@@ -395,17 +396,23 @@ namespace
         {
             return {1, 1, 2026};
         }
-        const JsonValor* d = obj->buscar("dia");
-        const JsonValor* m = obj->buscar("mes");
-        const JsonValor* a = obj->buscar("anio");
-        const int dia  = d ? d->comoEntero(1) : 1;
-        const int mes  = m ? m->comoEntero(1) : 1;
-        const int anio = a ? a->comoEntero(2026) : 2026;
-        if (!fecha::esValida(dia, mes, anio))
+        const JsonValor* d   = obj->buscar("dia");
+        const JsonValor* m   = obj->buscar("mes");
+        const JsonValor* a   = obj->buscar("anio");
+        const JsonValor* h   = obj->buscar("hora");
+        const JsonValor* min = obj->buscar("minuto");
+        const JsonValor* seg = obj->buscar("segundo");
+        const int dia     = d   ? d->comoEntero(1)     : 1;
+        const int mes     = m   ? m->comoEntero(1)     : 1;
+        const int anio    = a   ? a->comoEntero(2026)  : 2026;
+        const int hora    = h   ? h->comoEntero(0)     : 0;
+        const int minuto  = min ? min->comoEntero(0)   : 0;
+        const int segundo = seg ? seg->comoEntero(0)   : 0;
+        if (!fecha::esValida(dia, mes, anio, hora, minuto, segundo))
         {
             return {1, 1, 2026};
         }
-        return {dia, mes, anio};
+        return {dia, mes, anio, hora, minuto, segundo};
     }
 
     void escribirProductoJSON(std::ostream& out, const ProductoPanaderia& p, const std::string& indent)
@@ -623,6 +630,9 @@ SistemaPanaderia::~SistemaPanaderia()
 
 void SistemaPanaderia::limpiarMemoriaPropia()
 {
+    cacheVendibles.clear();
+    cacheVendiblesValido = false;
+
     for (size_t i = 0; i < recetasPropias.size(); ++i)
     {
         delete recetasPropias[i];
@@ -826,6 +836,7 @@ bool SistemaPanaderia::eliminarProducto(const std::string& sku)
         }
     }
     listaProductos = std::move(nuevaLista);
+    cacheVendibles.clear();
     cacheVendiblesValido = false;
 
     bool eraPropio = false;
@@ -1113,9 +1124,12 @@ void SistemaPanaderia::consultarKardexPorRangoFechas(const fecha& fechaInicio, c
         for (size_t i = 0; i < movimientos.size(); ++i)
         {
             const MovimientoKardex& mov = movimientos[i];
+            char bufFecha[32];
+            std::snprintf(bufFecha, sizeof(bufFecha), "%02d/%02d/%04d %02d:%02d:%02d",
+                          mov.fechaTransaccion.dia, mov.fechaTransaccion.mes, mov.fechaTransaccion.anio,
+                          mov.fechaTransaccion.hora, mov.fechaTransaccion.minuto, mov.fechaTransaccion.segundo);
             std::cout << "  [" << (i + 1) << "] "
-                      << "[" << mov.fechaTransaccion.dia << "/" << mov.fechaTransaccion.mes
-                      << "/" << mov.fechaTransaccion.anio << "] "
+                      << "[" << bufFecha << "] "
                       << "[" << tipoMovimientoToString(mov.tipo) << "] "
                       << "SKU: " << mov.codigoSKU
                       << " (" << obtenerNombreSKU(mov.codigoSKU) << ")"
@@ -1293,7 +1307,7 @@ void SistemaPanaderia::cargarDatosPorDefecto()
         0.90, // Rendimiento: 90% (merma del 10%)
         50,
         10,
-        {15, 11, 2026},
+        {15, 11, 2026, 20, 0, 0},
         12.50, // Precio venta
         7.50   // Costo produccion
     );
@@ -1336,7 +1350,7 @@ void SistemaPanaderia::cargarDatosPorDefecto()
         0.88,
         120,
         30,
-        {14, 11, 2026},
+        {14, 11, 2026, 19, 30, 0},
         1.50, // Precio venta
         0.85  // Costo produccion
     );
@@ -1376,7 +1390,7 @@ void SistemaPanaderia::cargarDatosPorDefecto()
         0.85,
         35,
         10,
-        {16, 11, 2026},
+        {16, 11, 2026, 20, 30, 0},
         3.50, // Precio venta
         2.10  // Costo produccion
     );
@@ -1409,38 +1423,38 @@ void SistemaPanaderia::cargarDatosPorDefecto()
     registrarReceta(recetaCampesino, true);
 
     // 4. Lote inicial de Producción con Trazabilidad (SLList)
-    LoteProduccion lote1("LOT-20261106-001", panDeJamon->getSKU(), 10.0, {6, 11, 2026});
-    lote1.registrarEvento("Pesaje", "Pesaje exacto de harina, liquidos y relleno", "Juan Rincon", {6, 11, 2026});
-    lote1.registrarEvento("Amasado", "Amasado durante 12 min hasta desarrollar gluten", "Juan Rincon", {6, 11, 2026});
-    lote1.registrarEvento("Armado y Sobado", "Laminado e incorporacion de jamon, tocineta y pasas", "Khristopher Santiago", {6, 11, 2026});
-    lote1.registrarEvento("Fermentacion Final", "Camara a 30C durante 180 min", "Luis Acevedo", {6, 11, 2026});
-    lote1.registrarEvento("Horneado", "Horneado a 180C durante 35 min", "Juan Rincon", {6, 11, 2026});
-    lote1.registrarEvento("Control de Calidad", "Inspeccion de corteza, peso y empaque", "Khristopher Santiago", {6, 11, 2026});
+    LoteProduccion lote1("LOT-20261106-001", panDeJamon->getSKU(), 10.0, {6, 11, 2026, 5, 30, 10});
+    lote1.registrarEvento("Pesaje", "Pesaje exacto de harina, liquidos y relleno", "Juan Rincon", {6, 11, 2026, 5, 30, 10});
+    lote1.registrarEvento("Amasado", "Amasado durante 12 min hasta desarrollar gluten", "Juan Rincon", {6, 11, 2026, 5, 55, 24});
+    lote1.registrarEvento("Armado y Sobado", "Laminado e incorporacion de jamon, tocineta y pasas", "Khristopher Santiago", {6, 11, 2026, 6, 30, 42});
+    lote1.registrarEvento("Fermentacion Final", "Camara a 30C durante 180 min", "Luis Acevedo", {6, 11, 2026, 7, 10, 15});
+    lote1.registrarEvento("Horneado", "Horneado a 180C durante 35 min", "Juan Rincon", {6, 11, 2026, 10, 15, 8});
+    lote1.registrarEvento("Control de Calidad", "Inspeccion de corteza, peso y empaque", "Khristopher Santiago", {6, 11, 2026, 10, 58, 33});
     registrarLote(lote1);
 
     // 5. Almacén de Perecederos inicial (Min-Heap FEFO)
     // Se registran como insumos puros (esPerecedero=true) para que no aparezcan en POS.
     registrarPerecedero(ProductoPanaderia("MP-LEV-001", "Levadura Fresca en Pasta",
                                         TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                        0, 0, 0, 0, 0, 1.0, 20, 5, {12, 11, 2026}, 1.20));
+                                        0, 0, 0, 0, 0, 1.0, 20, 5, {12, 11, 2026, 18, 0, 0}, 1.20));
     registrarPerecedero(ProductoPanaderia("MP-JAM-001", "Jamon Ahumado Especial",
                                         TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                        0, 0, 0, 0, 0, 1.0, 50, 10, {20, 11, 2026}, 8.50));
+                                        0, 0, 0, 0, 0, 1.0, 50, 10, {20, 11, 2026, 19, 0, 0}, 8.50));
     registrarPerecedero(ProductoPanaderia("MP-LEC-001", "Leche Pasteurizada Completa",
                                         TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                        0, 0, 0, 0, 0, 1.0, 30, 5, {8, 11, 2026}, 1.80));
+                                        0, 0, 0, 0, 0, 1.0, 30, 5, {8, 11, 2026, 18, 30, 0}, 1.80));
     registrarPerecedero(ProductoPanaderia("MP-MAR-001", "Margarina con Sal",
                                         TipoMasaBase::BLANDA_ENRIQUECIDA,
-                                        0, 0, 0, 0, 0, 1.0, 40, 10, {25, 12, 2026}, 3.00));
+                                        0, 0, 0, 0, 0, 1.0, 40, 10, {25, 12, 2026, 21, 0, 0}, 3.00));
 
     // 6. Precarga inicial de entradas en el Kardex de Inventario (Árbol AVL)
-    registrarMovimientoInventario({{1, 11, 2026}, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA,
+    registrarMovimientoInventario({{1, 11, 2026, 7, 45, 12}, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA,
                                    150.0, "Compra inicial de harina panadera - Molino Los Andes"});
-    registrarMovimientoInventario({{5, 11, 2026}, "MP-JAM-001", TipoMovimiento::ENTRADA_COMPRA,
+    registrarMovimientoInventario({{5, 11, 2026, 8, 20, 35}, "MP-JAM-001", TipoMovimiento::ENTRADA_COMPRA,
                                    40.0, "Ingreso de jamon ahumado especial"});
-    registrarMovimientoInventario({{10, 11, 2026}, "MP-LEV-001", TipoMovimiento::ENTRADA_COMPRA,
+    registrarMovimientoInventario({{10, 11, 2026, 9, 10, 4}, "MP-LEV-001", TipoMovimiento::ENTRADA_COMPRA,
                                    20.0, "Reposicion de levadura fresca"});
-    registrarMovimientoInventario({{15, 11, 2026}, "MP-AZU-001", TipoMovimiento::ENTRADA_COMPRA,
+    registrarMovimientoInventario({{15, 11, 2026, 11, 5, 48}, "MP-AZU-001", TipoMovimiento::ENTRADA_COMPRA,
                                    50.0, "Compra de azucar blanquilla"});
 }
 
@@ -1962,6 +1976,9 @@ fecha obtenerFechaActual()
     return {
         ahora->tm_mday,         // Día del mes (1-31)
         ahora->tm_mon + 1,      // Mes (0-11) -> sumamos 1 para (1-12)
-        ahora->tm_year + 1900   // Años desde 1900 -> sumamos 1900
+        ahora->tm_year + 1900,  // Años desde 1900 -> sumamos 1900
+        ahora->tm_hour,         // Hora (0-23)
+        ahora->tm_min,          // Minuto (0-59)
+        ahora->tm_sec           // Segundo (0-59)
     };
 }

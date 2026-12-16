@@ -410,7 +410,11 @@ namespace
     {
         const ImVec4 fondo = exito ? Paleta::EXITO_FONDO : Paleta::ERROR_FONDO;
         const ImVec4 fg    = exito ? Paleta::EXITO_TEXTO : Paleta::ERROR_TEXTO;
+        const bool tieneAyuda =
+            (tituloTec != nullptr && detalleTec != nullptr) ||
+            (tituloUsr != nullptr && detalleUsr != nullptr);
 
+        ImGui::PushID(texto);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, fondo);
         ImGui::PushStyleColor(ImGuiCol_Border, fg);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
@@ -421,12 +425,17 @@ namespace
         {
             ImGui::PushFont(g_fuentes.pequenaBold);
         }
+        const float wrapX = ImGui::GetCursorPosX() +
+                            std::max(80.0f, ImGui::GetContentRegionAvail().x -
+                                            (tieneAyuda ? 2.6f * ImGui::GetFontSize() : 0.0f));
+        ImGui::PushTextWrapPos(wrapX);
         ImGui::TextColored(fg, "%s", texto);
+        ImGui::PopTextWrapPos();
         if (g_fuentes.pequenaBold != nullptr)
         {
             ImGui::PopFont();
         }
-        if ((tituloTec != nullptr && detalleTec != nullptr) || (tituloUsr != nullptr && detalleUsr != nullptr))
+        if (tieneAyuda)
         {
             ImGui::SameLine();
             iconoAyudaDual("##InfoBanner", tituloUsr, detalleUsr, tituloTec, detalleTec);
@@ -434,6 +443,227 @@ namespace
         ImGui::EndChild();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(2);
+        ImGui::PopID();
+    }
+
+    struct NotificacionToast
+    {
+        unsigned int id = 0;
+        std::string titulo;
+        std::string mensaje;
+        bool exito = true;
+        int repeticiones = 1;
+        float tiempoRestante = 4.5f;
+        float duracionTotal = 4.5f;
+    };
+
+    std::vector<NotificacionToast> g_toasts;
+    unsigned int g_siguienteIdToast = 1;
+    constexpr size_t MAX_TOASTS_VISIBLES = 3;
+
+    void agregarToast(const std::string& titulo, const std::string& mensaje, bool exito)
+    {
+        const float duracion = exito ? 4.5f : 6.5f;
+        for (size_t i = 0; i < g_toasts.size(); ++i)
+        {
+            if (g_toasts[i].exito == exito && g_toasts[i].titulo == titulo && g_toasts[i].mensaje == mensaje)
+            {
+                NotificacionToast existente = std::move(g_toasts[i]);
+                g_toasts.erase(g_toasts.begin() + static_cast<std::ptrdiff_t>(i));
+                ++existente.repeticiones;
+                existente.tiempoRestante = duracion;
+                existente.duracionTotal = duracion;
+                g_toasts.push_back(std::move(existente));
+                return;
+            }
+        }
+
+        NotificacionToast nuevo;
+        nuevo.id = g_siguienteIdToast++;
+        nuevo.titulo = titulo;
+        nuevo.mensaje = mensaje;
+        nuevo.exito = exito;
+        nuevo.repeticiones = 1;
+        nuevo.tiempoRestante = duracion;
+        nuevo.duracionTotal = duracion;
+        g_toasts.push_back(std::move(nuevo));
+
+        if (g_toasts.size() > MAX_TOASTS_VISIBLES)
+        {
+            g_toasts.erase(g_toasts.begin());
+        }
+    }
+
+    void notificarExito(const std::string& titulo, const std::string& mensaje)
+    {
+        agregarToast(titulo, mensaje, true);
+    }
+
+    void notificarError(const std::string& titulo, const std::string& mensaje)
+    {
+        agregarToast(titulo, mensaje, false);
+    }
+
+    void renderizarToasts(const ImGuiIO& io)
+    {
+        if (g_toasts.empty())
+        {
+            return;
+        }
+
+        const float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
+        const float margenX = 14.0f;
+        const float margenY = 12.0f;
+        const float anchoToast = std::min(
+            std::clamp(io.DisplaySize.x * 0.25f, 240.0f, 330.0f),
+            std::max(200.0f, io.DisplaySize.x - margenX * 2.0f)
+        );
+
+        const ImGuiWindowFlags flagsContenedor =
+            ImGuiWindowFlags_NoDecoration |
+            ImGuiWindowFlags_NoBackground |
+            ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_NoNav |
+            ImGuiWindowFlags_NoNavFocus |
+            ImGuiWindowFlags_AlwaysAutoResize;
+
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - margenX, margenY), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(anchoToast, 0.0f), ImGuiCond_Always);
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 7.0f));
+
+        if (ImGui::Begin("##CapaToastsBakery", nullptr, flagsContenedor))
+        {
+            for (size_t i = g_toasts.size(); i > 0; --i)
+            {
+                NotificacionToast& t = g_toasts[i - 1];
+                const ImVec4 fondo = t.exito ? Paleta::EXITO_FONDO : Paleta::ERROR_FONDO;
+                const ImVec4 fg    = t.exito ? Paleta::EXITO_TEXTO : Paleta::ERROR_TEXTO;
+                const float alpha  = std::clamp(t.tiempoRestante / 0.35f, 0.0f, 1.0f);
+
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, fondo);
+                ImGui::PushStyleColor(ImGuiCol_Border, fg);
+                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(11.0f, 6.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 2.0f));
+
+                char childId[48];
+                std::snprintf(childId, sizeof(childId), "##ToastCard_%u", t.id);
+
+                bool cerrarManual = false;
+                bool hover = false;
+
+                if (ImGui::BeginChild(childId, ImVec2(anchoToast, 0.0f),
+                                      ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders,
+                                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                {
+                    if (ImGui::BeginTable("##ToastHdr", 2, ImGuiTableFlags_NoSavedSettings))
+                    {
+                        ImGui::TableSetupColumn("Titulo", ImGuiTableColumnFlags_WidthStretch);
+                        ImGui::TableSetupColumn("Cerrar", ImGuiTableColumnFlags_WidthFixed);
+                        ImGui::TableNextRow();
+
+                        ImGui::TableSetColumnIndex(0);
+                        if (g_fuentes.pequenaBold != nullptr)
+                        {
+                            ImGui::PushFont(g_fuentes.pequenaBold);
+                        }
+                        std::string tituloMostrar = t.titulo;
+                        if (t.repeticiones > 1)
+                        {
+                            tituloMostrar += " (x" + std::to_string(t.repeticiones) + ")";
+                        }
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextColored(fg, "%s", tituloMostrar.c_str());
+                        ImGui::PopTextWrapPos();
+                        if (g_fuentes.pequenaBold != nullptr)
+                        {
+                            ImGui::PopFont();
+                        }
+
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(fg.x, fg.y, fg.z, 0.16f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(fg.x, fg.y, fg.z, 0.28f));
+                        ImGui::PushStyleColor(ImGuiCol_Text, fg);
+                        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+                        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 0.0f));
+                        char btnId[48];
+                        std::snprintf(btnId, sizeof(btnId), "x##cerrarToast_%u", t.id);
+                        if (ImGui::SmallButton(btnId))
+                        {
+                            cerrarManual = true;
+                        }
+                        ImGui::PopStyleVar(2);
+                        ImGui::PopStyleColor(4);
+
+                        ImGui::EndTable();
+                    }
+
+                    if (!t.mensaje.empty())
+                    {
+                        if (g_fuentes.pequena != nullptr)
+                        {
+                            ImGui::PushFont(g_fuentes.pequena);
+                        }
+                        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
+                        ImGui::TextColored(Paleta::TEXTO, "%s", t.mensaje.c_str());
+                        ImGui::PopTextWrapPos();
+                        if (g_fuentes.pequena != nullptr)
+                        {
+                            ImGui::PopFont();
+                        }
+                    }
+
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    const ImVec2 winPos = ImGui::GetWindowPos();
+                    const ImVec2 winSize = ImGui::GetWindowSize();
+                    const ImU32 colBarra = ImGui::ColorConvertFloat4ToU32(ImVec4(fg.x, fg.y, fg.z, 0.70f * alpha));
+                    const float progreso = (t.duracionTotal > 0.0f)
+                                               ? std::clamp(t.tiempoRestante / t.duracionTotal, 0.0f, 1.0f)
+                                               : 0.0f;
+                    dl->AddRectFilled(
+                        ImVec2(winPos.x + 8.0f, winPos.y + winSize.y - 3.0f),
+                        ImVec2(winPos.x + 8.0f + std::max(0.0f, winSize.x - 16.0f) * progreso, winPos.y + winSize.y - 1.0f),
+                        colBarra,
+                        1.0f
+                    );
+
+                    hover = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+                }
+                ImGui::EndChild();
+
+                ImGui::PopStyleVar(5);
+                ImGui::PopStyleColor(2);
+
+                if (cerrarManual)
+                {
+                    t.tiempoRestante = 0.0f;
+                }
+                else if (!hover)
+                {
+                    t.tiempoRestante -= dt;
+                }
+            }
+        }
+        ImGui::End();
+
+        ImGui::PopStyleVar(3);
+
+        g_toasts.erase(
+            std::remove_if(g_toasts.begin(), g_toasts.end(),
+                           [](const NotificacionToast& n) { return n.tiempoRestante <= 0.0f; }),
+            g_toasts.end()
+        );
     }
 
     bool botonPrimario(const char* label, const ImVec2& size = ImVec2(0.0f, 0.0f))
@@ -552,6 +782,22 @@ namespace
                 ImGui::PopFont();
             }
         }
+    }
+
+    void dibujarCeldaFechaHora(const fecha& f, const ImVec4& colFecha = Paleta::TEXTO)
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 1.0f));
+        ImGui::TextColored(colFecha, "%02d/%02d/%04d", f.dia, f.mes, f.anio);
+        if (g_fuentes.pequena != nullptr)
+        {
+            ImGui::PushFont(g_fuentes.pequena);
+        }
+        ImGui::TextColored(Paleta::TEXTO_SUAVE, "%02d:%02d:%02d", f.hora, f.minuto, f.segundo);
+        if (g_fuentes.pequena != nullptr)
+        {
+            ImGui::PopFont();
+        }
+        ImGui::PopStyleVar();
     }
 
     void dibujarTarjetaKPI(const char* id, float ancho, const char* etiqueta,
@@ -911,8 +1157,6 @@ namespace
         static int unidadesVenta = 1;
         static char consultaPos[128] = "";
         static std::string avisoBusquedaPos;
-        static std::string mensajePos;
-        static bool exitoPos = true;
 
         dibujarEncabezadoSeccion(
             "Punto de Venta",
@@ -1082,7 +1326,6 @@ namespace
                 else
                 {
                     avisoBusquedaPos = "No se encontro ningun producto que coincida con '" + qTrim + "'.";
-                    mensajePos.clear();
                 }
             }
         }
@@ -1384,7 +1627,8 @@ namespace
             std::snprintf(buf, sizeof(buf), "%.0f %%", prod->getRendimientoMasa() * 100.0);
             filaDetalleProducto("Rendimiento", buf);
             fecha fv = prod->getFechaVencimiento();
-            std::snprintf(buf, sizeof(buf), "%02d/%02d/%04d", fv.dia, fv.mes, fv.anio);
+            std::snprintf(buf, sizeof(buf), "%02d/%02d/%04d %02d:%02d:%02d",
+                          fv.dia, fv.mes, fv.anio, fv.hora, fv.minuto, fv.segundo);
             filaDetalleProducto("Consumir antes de", buf);
             std::snprintf(buf, sizeof(buf), "$ %.2f", prod->getCostoUnitario());
             filaDetalleProducto("Costo Produccion", buf);
@@ -1422,8 +1666,21 @@ namespace
                        "persistiendo el estado en data/bakery_data.json.");
         ImGui::SameLine();
         ImGui::TextColored(Paleta::TEXTO_SUAVE, "  Venta directa");
+        const bool sinStockPos = (prod->getStockActual() <= 0);
+        if (sinStockPos)
+        {
+            ImGui::SameLine();
+            dibujarPill("SIN STOCK", Paleta::ERROR_FONDO, Paleta::ERROR_TEXTO, g_fuentes.pequenaBold, true);
+        }
         ImGui::Spacing();
 
+        if (sinStockPos)
+        {
+            dibujarBannerEstado("Sin stock disponible. Produzca un lote en '3. Cocina y Produccion'.", false);
+            ImGui::Spacing();
+        }
+
+        ImGui::BeginDisabled(sinStockPos);
         comenzarCajaSuave("##BoxStepperPOS");
         if (unidadesVenta < 1)
         {
@@ -1459,7 +1716,6 @@ namespace
         terminarCajaSuave();
 
         ImGui::Spacing();
-        ImGui::BeginDisabled(prod->getStockActual() <= 0);
         if (botonPrimario("Cobrar Venta", ImVec2(-1.0f, ImGui::GetFrameHeight() * 1.28f)))
         {
             if (sistema.registrarVentaPOS(prod->getSKU(), unidadesVenta))
@@ -1467,30 +1723,16 @@ namespace
                 sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
                 char msgBuf[192];
                 std::snprintf(msgBuf, sizeof(msgBuf),
-                              "Venta cobrada: %d x %s = $%.2f | Nuevo stock: %d",
+                              "%d x %s = $%.2f | Nuevo stock: %d",
                               unidadesVenta, prod->getNombre().c_str(), totalCobro, prod->getStockActual());
-                mensajePos = msgBuf;
-                exitoPos = true;
+                notificarExito("Venta cobrada", msgBuf);
             }
             else
             {
-                mensajePos = "Stock insuficiente para vender esa cantidad.";
-                exitoPos = false;
+                notificarError("Stock insuficiente", "No hay suficientes unidades disponibles para vender esa cantidad.");
             }
         }
         ImGui::EndDisabled();
-
-        if (prod->getStockActual() <= 0)
-        {
-            ImGui::Spacing();
-            dibujarBannerEstado("Sin stock disponible. Produzca un lote en '3. Cocina y Produccion'.", false);
-        }
-
-        if (!mensajePos.empty())
-        {
-            ImGui::Spacing();
-            dibujarBannerEstado(mensajePos.c_str(), exitoPos);
-        }
         terminarTarjeta();
         ImGui::EndChild();
         ImGui::PopStyleColor();
@@ -1648,8 +1890,7 @@ namespace
         static float loteSimulacionKg = 10.0f;
 
         static int idxProductoEliminar = 0;
-        static std::string mensajeEstado;
-        static bool estadoExito = true;
+        static std::string avisoErrorSubReceta;
 
         const char* tiposMasa[] = {
             "Dulce Sobada",
@@ -1872,13 +2113,11 @@ namespace
             std::string nomStr = recortarEspacios(std::string(nuevoNombre));
             if (skuStr.empty() || nomStr.empty())
             {
-                mensajeEstado = "Debe ingresar tanto el Codigo como el Nombre del producto.";
-                estadoExito = false;
+                notificarError("Campos requeridos", "Debe ingresar tanto el Codigo como el Nombre del producto.");
             }
             else if (!esFechaValida(diaVenc, mesVenc, anioVenc))
             {
-                mensajeEstado = "Fecha de vencimiento invalida (verifique dia/mes/anio reales).";
-                estadoExito = false;
+                notificarError("Fecha invalida", "Fecha de vencimiento invalida (verifique dia/mes/anio reales).");
             }
             else
             {
@@ -1897,22 +2136,21 @@ namespace
                     const auto& listaVend = sistema.obtenerProductosVendibles();
                     for (Designar::nat_t lv = 0; lv < listaVend.size(); ++lv)
                     {
-                        if (listaVend[lv] != nullptr && listaVend[lv]->getSKU() == skuStr)
+                        if (listaVend[lv] != nullptr && listaVend[lv]->getSKU() == skuMayus)
                         {
                             idxProductoReceta = static_cast<int>(lv);
                             break;
                         }
                     }
-                    mensajeEstado = "Producto '" + nomStr + "' guardado. Ya puede formular su receta Bottom-Up a la derecha.";
-                    estadoExito = true;
+                    notificarExito("Producto guardado",
+                                   "Producto '" + nomStr + "' guardado. Ya puede formular su receta a la derecha.");
                     nuevoSku[0] = '\0';
                     nuevoNombre[0] = '\0';
                 }
                 else
                 {
                     delete nuevo;
-                    mensajeEstado = "No se pudo registrar el codigo '" + skuMayus + "'.";
-                    estadoExito = false;
+                    notificarError("Error de registro", "No se pudo registrar el codigo '" + skuMayus + "'.");
                 }
             }
         }
@@ -1987,10 +2225,11 @@ namespace
                     if (sistema.eliminarProducto(skuDel))
                     {
                         sistema.eliminarReceta(skuDel);
+                        (void)sistema.obtenerProductosVendibles();
                         sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
-                        mensajeEstado = "Producto retirado: " + nomDel + " (" + skuDel + ").";
-                        estadoExito = true;
+                        notificarExito("Producto retirado", nomDel + " (" + skuDel + ") eliminado del catalogo.");
                         idxProductoEliminar = 0;
+                        idxProductoReceta = 0;
                     }
                 }
             }
@@ -2007,14 +2246,15 @@ namespace
         {
             ImGui::PushFont(g_fuentes.subtitulo);
         }
-        ImGui::TextColored(Paleta::TEXTO, "2. Constructor de Receta (Enfoque Bottom-Up)");
+        ImGui::TextColored(Paleta::TEXTO,
+                           g_modoTecnico ? "2. Constructor de Receta (Enfoque Bottom-Up)" : "2. Constructor de Receta");
         if (g_fuentes.subtitulo != nullptr)
         {
             ImGui::PopFont();
         }
         ImGui::SameLine();
         iconoAyudaDual("##TipConstructorRec",
-                       "Construccion Bottom-Up desde Materias Primas",
+                       "Armado de Receta desde Materias Primas",
                        "1) Seleccione o anote los insumos base disponibles.\n"
                        "2) Agrupelos en Sub-Recetas (masa base, prefermento, relleno) indicando su proporcion y merma.\n"
                        "3) Verifique la vista previa ascendente hasta el pan final y guarde.",
@@ -2024,14 +2264,15 @@ namespace
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (productos.is_empty())
+        const Designar::DynArray<ProductoPanaderia*>& productosRec = sistema.obtenerProductosVendibles();
+        if (productosRec.is_empty())
         {
             ImGui::TextDisabled("Registre al menos un producto primero.");
         }
         else
         {
-            idxProductoReceta = std::clamp(idxProductoReceta, 0, static_cast<int>(productos.size()) - 1);
-            ProductoPanaderia* prodRec = productos[static_cast<Designar::nat_t>(idxProductoReceta)];
+            idxProductoReceta = std::clamp(idxProductoReceta, 0, static_cast<int>(productosRec.size()) - 1);
+            ProductoPanaderia* prodRec = productosRec[static_cast<Designar::nat_t>(idxProductoReceta)];
             if (prodRec == nullptr)
             {
                 terminarTarjeta();
@@ -2045,9 +2286,9 @@ namespace
             if (comenzarComboAntes("Producto Destino", "##ProdDestinoReceta", previewRec,
                                    std::max(12.0f * em, ImGui::GetContentRegionAvail().x * 0.44f)))
             {
-                for (Designar::nat_t i = 0; i < productos.size(); ++i)
+                for (Designar::nat_t i = 0; i < productosRec.size(); ++i)
                 {
-                    const ProductoPanaderia* p = productos[i];
+                    const ProductoPanaderia* p = productosRec[i];
                     if (p == nullptr)
                     {
                         continue;
@@ -2072,8 +2313,11 @@ namespace
                 cargarRecetaEnBorrador(sistema, recExistente, subRecetasBorrador);
                 idxSubRecetaActiva = 0;
                 bancoIngredientes.clear();
-                mensajeEstado = "Receta actual de '" + prodRec->getNombre() + "' cargada en el constructor Bottom-Up.";
-                estadoExito = true;
+                avisoErrorSubReceta.clear();
+                notificarExito("Receta cargada",
+                               g_modoTecnico
+                                   ? ("Receta actual de '" + prodRec->getNombre() + "' cargada en el constructor Bottom-Up.")
+                                   : ("Receta actual de '" + prodRec->getNombre() + "' cargada en el constructor."));
             }
             ImGui::EndDisabled();
 
@@ -2086,7 +2330,8 @@ namespace
             ImGui::SameLine();
             ImGui::TextColored(Paleta::TEXTO_SUAVE, " -> ");
             ImGui::SameLine();
-            dibujarPill("3. Pan Final (Raiz)", Paleta::PRIMARIO_SUAVE, Paleta::PRIMARIO, g_fuentes.pequenaBold);
+            dibujarPill(g_modoTecnico ? "3. Pan Final (Raiz)" : "3. Pan Final",
+                        Paleta::PRIMARIO_SUAVE, Paleta::PRIMARIO, g_fuentes.pequenaBold);
 
             // -----------------------------------------------------------------
             // PASO 1: MATERIAS PRIMAS E INSUMOS BASE (NIVEL INFERIOR / HOJAS)
@@ -2097,7 +2342,10 @@ namespace
             {
                 ImGui::PushFont(g_fuentes.pequenaBold);
             }
-            ImGui::TextColored(Paleta::TEXTO, "Paso 1 · Materias Primas e Insumos Base (Hojas del Arbol)");
+            ImGui::TextColored(Paleta::TEXTO,
+                               g_modoTecnico
+                                   ? "Paso 1 · Materias Primas e Insumos Base (Hojas del Arbol)"
+                                   : "Paso 1 · Materias Primas e Insumos Base");
             if (g_fuentes.pequenaBold != nullptr)
             {
                 ImGui::PopFont();
@@ -2156,20 +2404,18 @@ namespace
                 std::string sUni = recortarEspacios(std::string(ingUnidad));
                 if (sSku.empty())
                 {
-                    mensajeEstado = "Ingrese un codigo valido para el insumo base.";
-                    estadoExito = false;
+                    notificarError("Codigo invalido", "Ingrese un codigo valido para el insumo base.");
                     return false;
                 }
                 if (sSku == prodRec->getSKU() || sSku.rfind("SUB-", 0) == 0 || sSku.rfind("PAN-", 0) == 0)
                 {
-                    mensajeEstado = "El insumo base debe ser una materia prima (ej. MP-HAR-001), no una sub-receta ni producto.";
-                    estadoExito = false;
+                    notificarError("Tipo de insumo invalido",
+                                   "El insumo base debe ser una materia prima (ej. MP-HAR-001), no una sub-receta ni producto.");
                     return false;
                 }
                 if (!std::isfinite(ingCantidad) || ingCantidad <= 0.0f)
                 {
-                    mensajeEstado = "La cantidad del insumo debe ser mayor que cero.";
-                    estadoExito = false;
+                    notificarError("Cantidad invalida", "La cantidad del insumo debe ser mayor que cero.");
                     return false;
                 }
                 outIng.sku = sSku;
@@ -2205,9 +2451,9 @@ namespace
                     {
                         listaIng.push_back(ing);
                     }
-                    mensajeEstado = "Insumo '" + ing.nombre + "' agregado a sub-receta '" +
-                                    subRecetasBorrador[static_cast<size_t>(idxSubRecetaActiva)].nombre + "'.";
-                    estadoExito = true;
+                    notificarExito("Insumo agregado",
+                                   "Insumo '" + ing.nombre + "' agregado a sub-receta '" +
+                                   subRecetasBorrador[static_cast<size_t>(idxSubRecetaActiva)].nombre + "'.");
                 }
             }
             ImGui::EndDisabled();
@@ -2218,8 +2464,8 @@ namespace
                 if (validarInsumoInput(ing))
                 {
                     bancoIngredientes.push_back(ing);
-                    mensajeEstado = "Insumo '" + ing.nombre + "' preparado en Banco Base (Paso 1).";
-                    estadoExito = true;
+                    notificarExito("Insumo en Banco Base",
+                                   "Insumo '" + ing.nombre + "' preparado en Banco Base (Paso 1).");
                 }
             }
 
@@ -2268,8 +2514,7 @@ namespace
                             }
                         }
                         bancoIngredientes.clear();
-                        mensajeEstado = "Banco de insumos asignado a la sub-receta activa.";
-                        estadoExito = true;
+                        notificarExito("Banco asignado", "Banco de insumos asignado a la sub-receta activa.");
                     }
                 }
             }
@@ -2284,7 +2529,10 @@ namespace
             {
                 ImGui::PushFont(g_fuentes.pequenaBold);
             }
-            ImGui::TextColored(Paleta::TEXTO, "Paso 2 · Sub-Recetas (Hijos Obligatorios del Producto Final)");
+            ImGui::TextColored(Paleta::TEXTO,
+                               g_modoTecnico
+                                   ? "Paso 2 · Sub-Recetas (Hijos Obligatorios del Producto Final)"
+                                   : "Paso 2 · Sub-Recetas (Preparaciones Intermedias)");
             if (g_fuentes.pequenaBold != nullptr)
             {
                 ImGui::PopFont();
@@ -2292,7 +2540,10 @@ namespace
             ImGui::TextColored(Paleta::TEXTO_SUAVE,
                                "Toda materia prima se agrupa en una sub-receta (ej. Masa Base, Prefermento o Relleno).");
 
-            campoTextoAntes("Codigo SUB-", "##SubSku", subSku, sizeof(subSku), 9.4f * em);
+            if (campoTextoAntes("Codigo SUB-", "##SubSku", subSku, sizeof(subSku), 9.4f * em))
+            {
+                avisoErrorSubReceta.clear();
+            }
             ImGui::SameLine();
             campoTextoAntes("Nombre", "##SubNombre", subNombre, sizeof(subNombre), 12.5f * em);
 
@@ -2319,8 +2570,8 @@ namespace
                 std::string sUni = recortarEspacios(std::string(subUnidad));
                 if (sSku.empty())
                 {
-                    mensajeEstado = "Ingrese un codigo para la sub-receta (ej. SUB-MAS-001).";
-                    estadoExito = false;
+                    avisoErrorSubReceta = "Ingrese un codigo para la sub-receta (ej. SUB-MAS-001).";
+                    notificarError("Codigo requerido", avisoErrorSubReceta);
                 }
                 else
                 {
@@ -2339,8 +2590,8 @@ namespace
                     }
                     if (duplicada)
                     {
-                        mensajeEstado = "Ya existe una sub-receta con el codigo '" + sSku + "' en el borrador.";
-                        estadoExito = false;
+                        avisoErrorSubReceta = "Ya existe una sub-receta con el codigo '" + sSku + "' en el borrador.";
+                        notificarError("Sub-receta duplicada", avisoErrorSubReceta);
                     }
                     else
                     {
@@ -2357,10 +2608,17 @@ namespace
                         }
                         subRecetasBorrador.push_back(std::move(nuevaSub));
                         idxSubRecetaActiva = static_cast<int>(subRecetasBorrador.size()) - 1;
-                        mensajeEstado = "Sub-receta '" + subRecetasBorrador.back().nombre + "' creada (" + sSku + ").";
-                        estadoExito = true;
+                        avisoErrorSubReceta.clear();
+                        notificarExito("Sub-receta creada",
+                                       "Sub-receta '" + subRecetasBorrador.back().nombre + "' creada (" + sSku + ").");
                     }
                 }
+            }
+
+            if (!avisoErrorSubReceta.empty())
+            {
+                ImGui::Spacing();
+                dibujarBannerEstado(avisoErrorSubReceta.c_str(), false);
             }
 
             if (!subRecetasBorrador.empty())
@@ -2449,6 +2707,7 @@ namespace
                     {
                         idxSubRecetaActiva = std::max(0, static_cast<int>(subRecetasBorrador.size()) - 1);
                     }
+                    avisoErrorSubReceta.clear();
                 }
             }
             terminarCajaSuave();
@@ -2462,7 +2721,10 @@ namespace
             {
                 ImGui::PushFont(g_fuentes.pequenaBold);
             }
-            ImGui::TextColored(Paleta::TEXTO, "Paso 3 · Vista Previa Bottom-Up (Hojas -> Sub-Recetas -> Pan Final)");
+            ImGui::TextColored(Paleta::TEXTO,
+                               g_modoTecnico
+                                   ? "Paso 3 · Vista Previa Bottom-Up (Hojas -> Sub-Recetas -> Pan Final)"
+                                   : "Paso 3 · Vista Previa de la Receta (Insumos -> Sub-Recetas -> Pan Final)");
             if (g_fuentes.pequenaBold != nullptr)
             {
                 ImGui::PopFont();
@@ -2470,35 +2732,47 @@ namespace
 
             if (subRecetasBorrador.empty())
             {
-                ImGui::TextDisabled("Agregue al menos una sub-receta con materias primas para visualizar el arbol.");
+                ImGui::TextDisabled(
+                    g_modoTecnico
+                        ? "Agregue al menos una sub-receta con materias primas para visualizar el arbol."
+                        : "Agregue al menos una sub-receta con materias primas para visualizar la receta.");
             }
             else
             {
                 // Nivel Base: Materias Primas (Hojas)
-                ImGui::TextColored(Paleta::EXITO_TEXTO, "NIVEL 1 (BASE · MATERIAS PRIMAS):");
+                ImGui::TextColored(Paleta::EXITO_TEXTO,
+                                   g_modoTecnico ? "NIVEL 1 (BASE · MATERIAS PRIMAS):" : "Materias Primas:");
                 for (const auto& sr : subRecetasBorrador)
                 {
-                    std::string lineaMP = "  " + sr.sku + " <- ";
+                    ImGui::TextColored(Paleta::TEXTO_SUAVE, "  %s (%s):", sr.nombre.c_str(), sr.sku.c_str());
+                    ImGui::Indent(14.0f);
                     if (sr.ingredientes.empty())
                     {
-                        lineaMP += "(sin insumos)";
+                        ImGui::TextDisabled("(sin insumos)");
                     }
                     else
                     {
-                        for (size_t i = 0; i < sr.ingredientes.size(); ++i)
+                        for (const auto& ing : sr.ingredientes)
                         {
-                            if (i > 0) lineaMP += ", ";
-                            char bufCant[48];
-                            std::snprintf(bufCant, sizeof(bufCant), "%.3f %s", sr.ingredientes[i].cantidad, sr.ingredientes[i].unidad.c_str());
-                            lineaMP += sr.ingredientes[i].nombre + " (" + bufCant + ")";
+                            ImGui::BulletText("%s (%s): %.3f %s",
+                                              ing.nombre.c_str(), ing.sku.c_str(),
+                                              ing.cantidad, ing.unidad.c_str());
                         }
                     }
-                    ImGui::TextWrapped("%s", lineaMP.c_str());
+                    ImGui::Unindent(14.0f);
                 }
-                ImGui::TextColored(Paleta::TEXTO_SUAVE, "      ^  ^  ^  (escalado por merma de cada sub-receta)");
+                if (g_modoTecnico)
+                {
+                    ImGui::TextColored(Paleta::TEXTO_SUAVE, "      ^  ^  ^  (escalado por merma de cada sub-receta)");
+                }
+                else
+                {
+                    ImGui::Spacing();
+                }
 
                 // Nivel Intermedio: Sub-Recetas
-                ImGui::TextColored(Paleta::ALERTA_TEXTO, "NIVEL 2 (INTERMEDIO · SUB-RECETAS OBLIGATORIAS):");
+                ImGui::TextColored(Paleta::ALERTA_TEXTO,
+                                   g_modoTecnico ? "NIVEL 2 (INTERMEDIO · SUB-RECETAS OBLIGATORIAS):" : "Sub-Recetas:");
                 for (const auto& sr : subRecetasBorrador)
                 {
                     ImGui::Text("  [SUB] %s (%s)  |  Prop: %.3f %s/kg  |  Rend: %.0f%%",
@@ -2506,10 +2780,18 @@ namespace
                                 sr.cantidadEnProducto, sr.unidad.c_str(),
                                 sr.rendimiento * 100.0);
                 }
-                ImGui::TextColored(Paleta::TEXTO_SUAVE, "      ^  ^  ^  (ensamblaje en producto final)");
+                if (g_modoTecnico)
+                {
+                    ImGui::TextColored(Paleta::TEXTO_SUAVE, "      ^  ^  ^  (ensamblaje en producto final)");
+                }
+                else
+                {
+                    ImGui::Spacing();
+                }
 
                 // Nivel Cima: Producto Final
-                ImGui::TextColored(Paleta::PRIMARIO, "NIVEL 3 (CIMA · PRODUCTO FINAL / RAIZ):");
+                ImGui::TextColored(Paleta::PRIMARIO,
+                                   g_modoTecnico ? "NIVEL 3 (CIMA · PRODUCTO FINAL / RAIZ):" : "Producto Final:");
                 ImGui::Text("  [PAN] %s (%s)  |  Rend. Horneado: %.0f%%  |  Costo: $%.2f  |  Venta: $%.2f",
                             prodRec->getNombre().c_str(), prodRec->getSKU().c_str(),
                             prodRec->getRendimientoMasa() * 100.0,
@@ -2554,15 +2836,13 @@ namespace
                 }
                 if (!consolidadoSim.empty())
                 {
-                    std::string resumenSim = "Total materias primas simuladas: ";
-                    for (size_t c = 0; c < consolidadoSim.size(); ++c)
+                    ImGui::TextColored(Paleta::TEXTO_SUAVE, "Total materias primas simuladas:");
+                    ImGui::Indent(14.0f);
+                    for (const auto& cs : consolidadoSim)
                     {
-                        if (c > 0) resumenSim += " | ";
-                        char bufSim[48];
-                        std::snprintf(bufSim, sizeof(bufSim), "%.2f %s", consolidadoSim[c].cantidad, consolidadoSim[c].unidad.c_str());
-                        resumenSim += consolidadoSim[c].nombre + " (" + bufSim + ")";
+                        ImGui::BulletText("%s: %.2f %s", cs.nombre.c_str(), cs.cantidad, cs.unidad.c_str());
                     }
-                    ImGui::TextWrapped("%s", resumenSim.c_str());
+                    ImGui::Unindent(14.0f);
                 }
             }
             terminarCajaSuave();
@@ -2585,12 +2865,12 @@ namespace
 
                 if (!todasConInsumos)
                 {
-                    mensajeEstado = "La sub-receta '" + subVacia + "' necesita al menos una materia prima.";
-                    estadoExito = false;
+                    notificarError("Sub-receta incompleta",
+                                   "La sub-receta '" + subVacia + "' necesita al menos una materia prima.");
                 }
                 else
                 {
-                    ProductoPanaderia* prodDest = productos[static_cast<Designar::nat_t>(idxProductoReceta)];
+                    ProductoPanaderia* prodDest = productosRec[static_cast<Designar::nat_t>(idxProductoReceta)];
                     Receta* nuevaReceta = new Receta(*prodDest);
                     NodoReceta* raiz = nuevaReceta->getRaiz();
 
@@ -2616,8 +2896,8 @@ namespace
                     if (!nuevaReceta->validarJerarquia())
                     {
                         delete nuevaReceta;
-                        mensajeEstado = "La estructura de receta no cumple la jerarquia obligatoria de sub-recetas.";
-                        estadoExito = false;
+                        notificarError("Jerarquia invalida",
+                                       "La estructura de receta no cumple la jerarquia obligatoria de sub-recetas.");
                     }
                     else
                     {
@@ -2628,17 +2908,19 @@ namespace
                         if (sistema.registrarReceta(nuevaReceta, true))
                         {
                             sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
-                            mensajeEstado = "Receta Bottom-Up guardada para '" + prodDest->getNombre() + "'.";
-                            estadoExito = true;
+                            notificarExito("Receta guardada",
+                                           g_modoTecnico
+                                               ? ("Receta Bottom-Up guardada para '" + prodDest->getNombre() + "'.")
+                                               : ("Receta guardada para '" + prodDest->getNombre() + "'."));
                             subRecetasBorrador.clear();
                             bancoIngredientes.clear();
                             idxSubRecetaActiva = 0;
+                            avisoErrorSubReceta.clear();
                         }
                         else
                         {
                             delete nuevaReceta;
-                            mensajeEstado = "Error al registrar la receta.";
-                            estadoExito = false;
+                            notificarError("Error al guardar receta", "Error al registrar la receta.");
                         }
                     }
                 }
@@ -2650,13 +2932,8 @@ namespace
                 subRecetasBorrador.clear();
                 bancoIngredientes.clear();
                 idxSubRecetaActiva = 0;
+                avisoErrorSubReceta.clear();
             }
-        }
-
-        if (!mensajeEstado.empty())
-        {
-            ImGui::Spacing();
-            dibujarBannerEstado(mensajeEstado.c_str(), estadoExito);
         }
         terminarTarjeta();
     }
@@ -2745,7 +3022,8 @@ namespace
         }
 
         // Capa 1 (Base): Materias primas agrupadas por sub-receta
-        ImGui::TextColored(Paleta::EXITO_TEXTO, "NIVEL 1 · MATERIAS PRIMAS BASE (HOJAS):");
+        ImGui::TextColored(Paleta::EXITO_TEXTO,
+                           g_modoTecnico ? "NIVEL 1 · MATERIAS PRIMAS BASE (HOJAS):" : "NIVEL 1 · MATERIAS PRIMAS BASE:");
         for (NodoReceta* sub : subRecetas)
         {
             std::string nomSub = sistema.obtenerNombreSKU(sub->get_key().getCodigoSKU());
@@ -2788,7 +3066,8 @@ namespace
         ImGui::Spacing();
 
         // Capa 3 (Cima): Producto final (Raíz)
-        ImGui::TextColored(Paleta::PRIMARIO, "NIVEL 3 · PRODUCTO FINAL (RAIZ):");
+        ImGui::TextColored(Paleta::PRIMARIO,
+                           g_modoTecnico ? "NIVEL 3 · PRODUCTO FINAL (RAIZ):" : "NIVEL 3 · PRODUCTO FINAL:");
         ImGui::BulletText("[Producto] %s (%s)  |  Base: %.2f %s  |  Rend. Horneado: %.0f%%",
                           sistema.obtenerNombreSKU(elemRaiz.getCodigoSKU()).c_str(),
                           elemRaiz.getCodigoSKU().c_str(),
@@ -2798,15 +3077,16 @@ namespace
 
     void renderPestanaCocina(SistemaPanaderia& sistema)
     {
-        static char skuReceta[64] = "PAN-JAM-001";
+        static char skuReceta[64] = "";
+        static bool cocinaInicializada = false;
+        static std::string ultimoSkuAutoOCombo;
         static float cantidadKg = 10.0f;
-        static int modoVistaArbol = 0; // 0: Bottom-Up, 1: Top-Down clasico
+        static int modoVistaArbol = 0; // 0: Top-Down (Arbol Clasico, por defecto), 1: Bottom-Up
         static Designar::DynArray<ElementoReceta> insumosResultantes;
         static std::string ultimoSkuCalculado;
         static double ultimaCantidadCalculada = 0.0;
         static bool pedidoProcesado = false;
         static bool ultimoExito = false;
-        static std::string mensajeOrden;
 
         dibujarEncabezadoSeccion(
             "Cocina y Orden de Produccion",
@@ -2823,6 +3103,48 @@ namespace
 
         const float em = ImGui::GetFontSize();
         const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerProductosVendibles();
+
+        const std::string skuActualTrim = recortarEspacios(std::string(skuReceta));
+        const bool debeAutoseleccionar =
+            !cocinaInicializada ||
+            skuActualTrim.empty() ||
+            (skuActualTrim == ultimoSkuAutoOCombo &&
+             !sistema.existeProducto(skuActualTrim) &&
+             !sistema.existeReceta(skuActualTrim));
+        if (debeAutoseleccionar)
+        {
+            const ProductoPanaderia* candidato = nullptr;
+            for (Designar::nat_t i = 0; i < productos.size(); ++i)
+            {
+                if (productos[i] != nullptr && sistema.existeReceta(productos[i]->getSKU()))
+                {
+                    candidato = productos[i];
+                    break;
+                }
+            }
+            if (candidato == nullptr)
+            {
+                for (Designar::nat_t i = 0; i < productos.size(); ++i)
+                {
+                    if (productos[i] != nullptr)
+                    {
+                        candidato = productos[i];
+                        break;
+                    }
+                }
+            }
+            if (candidato != nullptr)
+            {
+                std::snprintf(skuReceta, sizeof(skuReceta), "%s", candidato->getSKU().c_str());
+                ultimoSkuAutoOCombo = candidato->getSKU();
+                pedidoProcesado = false;
+                cocinaInicializada = true;
+            }
+            else if (!cocinaInicializada)
+            {
+                cocinaInicializada = true;
+            }
+        }
 
         comenzarTarjeta("CardCocinaControles", ImVec2(0.0f, 0.0f), true);
         if (!productos.is_empty())
@@ -2845,6 +3167,7 @@ namespace
                     if (ImGui::Selectable(itemLbl, std::string(skuReceta) == p->getSKU()))
                     {
                         std::snprintf(skuReceta, sizeof(skuReceta), "%s", p->getSKU().c_str());
+                        ultimoSkuAutoOCombo = p->getSKU();
                         pedidoProcesado = false;
                     }
                 }
@@ -2927,12 +3250,16 @@ namespace
                 sistema.registrarLote(lote);
                 sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
 
-                mensajeOrden = "Orden confirmada: " + std::to_string(insumosResultantes.size()) +
-                               " insumos descontados de inventario | Lote creado: " + std::string(codLote);
+                notificarExito("Orden confirmada",
+                               std::to_string(insumosResultantes.size()) +
+                               " insumos descontados de inventario | Lote creado: " + std::string(codLote));
             }
             else
             {
-                mensajeOrden.clear();
+                notificarError("Error en orden de produccion",
+                               ultimoSkuCalculado.empty()
+                                   ? "Ingrese o seleccione un codigo de producto valido."
+                                   : "No existe una receta configurada para '" + ultimoSkuCalculado + "'.");
             }
         }
         ImGui::SameLine();
@@ -2943,12 +3270,6 @@ namespace
                        "Orquestacion Multi-Estructura",
                        "sistema.procesarPedidoProduccion() ejecuta DFS sobre MTreeNode, genera MovimientoKardex "
                        "en AVLTree, incrementa stock en HashMap y registra un LoteProduccion en SLList.");
-
-        if (!mensajeOrden.empty())
-        {
-            ImGui::Spacing();
-            dibujarBannerEstado(mensajeOrden.c_str(), true);
-        }
         terminarTarjeta();
 
         ImGui::Spacing();
@@ -2982,19 +3303,24 @@ namespace
         ImGui::SameLine();
         iconoAyudaDual("##TipArbolReceta",
                        "Estructura de la Receta",
-                       "Muestra la jerarquia del producto desde sus materias primas base pasando por las sub-recetas "
-                       "intermedias hasta el producto final (o en arbol clasico Top-Down).",
+                       "Muestra el desglose del producto desplegando sus sub-recetas y materias primas base con sus proporciones.",
                        "Arbol General Designar::MTreeNode",
                        "Visualizacion Bottom-Up y Top-Down de nodo raiz (producto), sub-recetas obligatorias y hojas (materias primas).");
-        const char* vistasArbol[] = {"Vista Bottom-Up (Insumos -> Sub-Recetas -> Pan)", "Vista Top-Down (Arbol Clasico)"};
-        campoComboAntes("Visualizacion", "##ModoVistaArbol", &modoVistaArbol, vistasArbol, 2,
-                        std::max(14.0f * em, ImGui::GetContentRegionAvail().x * 0.72f));
+        if (g_modoTecnico)
+        {
+            const char* vistasArbolTec[] = {
+                "Vista Top-Down (Arbol Clasico)",
+                "Vista Bottom-Up (Insumos -> Sub-Recetas -> Pan)"
+            };
+            campoComboAntes("Visualizacion", "##ModoVistaArbol", &modoVistaArbol, vistasArbolTec, 2,
+                            std::max(14.0f * em, ImGui::GetContentRegionAvail().x * 0.72f));
+        }
         ImGui::Separator();
         ImGui::Spacing();
 
         if (recetaActiva != nullptr && recetaActiva->getRaiz() != nullptr)
         {
-            if (modoVistaArbol == 0)
+            if (g_modoTecnico && modoVistaArbol == 1)
             {
                 renderArbolRecetaBottomUp(sistema, recetaActiva->getRaiz());
             }
@@ -3107,8 +3433,6 @@ namespace
         static char etapaInput[64] = "";
         static char descInput[160] = "";
         static char respInput[64] = "";
-        static std::string msgLote;
-        static bool exitoLote = true;
         static Designar::DynArray<ProductoPanaderia> historialDespachosFefo;
 
         static char skuPer[64] = "";
@@ -3118,8 +3442,6 @@ namespace
         static int mesPer = 11;
         static int anioPer = 2026;
         static float costoPer = 3.00f;
-        static std::string msgPer;
-        static bool exitoPer = true;
 
         Designar::DynArray<LoteProduccion>& lotes = sistema.getLotes();
 
@@ -3239,7 +3561,7 @@ namespace
                                   ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
                                   ImVec2(0.0f, altoTablaLotes)))
             {
-                ImGui::TableSetupColumn("FECHA", ImGuiTableColumnFlags_WidthFixed, 6.4f * em);
+                ImGui::TableSetupColumn("FECHA", ImGuiTableColumnFlags_WidthFixed, 6.8f * em);
                 ImGui::TableSetupColumn("ETAPA", ImGuiTableColumnFlags_WidthFixed, 8.6f * em);
                 ImGui::TableSetupColumn("DETALLE OPERATIVO", ImGuiTableColumnFlags_WidthFixed, 17.5f * em);
                 ImGui::TableSetupColumn("RESPONSABLE", ImGuiTableColumnFlags_WidthFixed, 9.6f * em);
@@ -3249,7 +3571,7 @@ namespace
                 {
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
-                    ImGui::Text("%02d/%02d/%04d", ev.fechaEvento.dia, ev.fechaEvento.mes, ev.fechaEvento.anio);
+                    dibujarCeldaFechaHora(ev.fechaEvento);
 
                     ImGui::TableSetColumnIndex(1);
                     dibujarPill(ev.etapa.c_str(), Paleta::SUPERFICIE_CODE, Paleta::TEXTO_CODIGO, g_fuentes.pequenaBold);
@@ -3296,19 +3618,12 @@ namespace
                     etapaInput[0] = '\0';
                     descInput[0] = '\0';
                     respInput[0] = '\0';
-                    msgLote = "Etapa '" + sEtapa + "' registrada en el lote.";
-                    exitoLote = true;
+                    notificarExito("Etapa registrada", "Etapa '" + sEtapa + "' registrada en el lote.");
                 }
                 else
                 {
-                    msgLote = "Complete Etapa, Responsable y Detalle antes de registrar.";
-                    exitoLote = false;
+                    notificarError("Campos incompletos", "Complete Etapa, Responsable y Detalle antes de registrar.");
                 }
-            }
-            if (!msgLote.empty())
-            {
-                ImGui::Spacing();
-                dibujarBannerEstado(msgLote.c_str(), exitoLote);
             }
             terminarCajaSuave();
         }
@@ -3359,7 +3674,8 @@ namespace
             {
                 ImGui::PopFont();
             }
-            ImGui::TextColored(Paleta::ERROR_TEXTO, "Vencimiento: %02d/%02d/%04d", f.dia, f.mes, f.anio);
+            ImGui::TextColored(Paleta::ERROR_TEXTO, "Vencimiento: %02d/%02d/%04d %02d:%02d:%02d",
+                               f.dia, f.mes, f.anio, f.hora, f.minuto, f.segundo);
             ImGui::SameLine();
             ImGui::TextColored(Paleta::TEXTO_SUAVE, "   |   Stock disponible: %d   ", prox.getStockActual());
             ImGui::SameLine();
@@ -3368,6 +3684,9 @@ namespace
                 ProductoPanaderia desp = sistema.despacharProximoAVencer();
                 historialDespachosFefo.append(desp);
                 sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
+                notificarExito(g_modoTecnico ? "Insumo despachado (FEFO)" : "Insumo despachado",
+                               "Despachado a produccion: " + desp.getNombre() + " (" + desp.getSKU() + "). " +
+                               (g_modoTecnico ? "Stock y Kardex actualizados." : "Stock e inventario actualizados."));
             }
             terminarCajaSuave();
         }
@@ -3417,23 +3736,19 @@ namespace
             std::string sNom = recortarEspacios(std::string(nomPer));
             if (sSku.empty())
             {
-                msgPer = "Ingrese un codigo valido para el insumo perecedero.";
-                exitoPer = false;
+                notificarError("Codigo invalido", "Ingrese un codigo valido para el insumo perecedero.");
             }
             else if (stockPer <= 0)
             {
-                msgPer = "La cantidad del insumo debe ser mayor que cero.";
-                exitoPer = false;
+                notificarError("Cantidad invalida", "La cantidad del insumo debe ser mayor que cero.");
             }
             else if (!esFechaValida(diaPer, mesPer, anioPer))
             {
-                msgPer = "Fecha de vencimiento invalida (verifique dia/mes/anio reales).";
-                exitoPer = false;
+                notificarError("Fecha invalida", "Fecha de vencimiento invalida (verifique dia/mes/anio reales).");
             }
             else if (sSku.rfind("MP", 0) != 0)
             {
-                msgPer = "Solo se permiten insumos perecederos (el codigo debe empezar con 'MP').";
-                exitoPer = false;
+                notificarError("Prefijo requerido", "Solo se permiten insumos perecederos (el codigo debe empezar con 'MP').");
             }
             else
             {
@@ -3449,14 +3764,11 @@ namespace
                 sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
                 skuPer[0] = '\0';
                 nomPer[0] = '\0';
-                msgPer = "Insumo '" + nomFinal + "' agregado al control FEFO.";
-                exitoPer = true;
+                notificarExito(g_modoTecnico ? "Insumo registrado (FEFO)" : "Insumo registrado",
+                               g_modoTecnico
+                                   ? ("Insumo '" + nomFinal + "' agregado al control FEFO.")
+                                   : ("Insumo '" + nomFinal + "' agregado al control de vencimientos."));
             }
-        }
-        if (!msgPer.empty())
-        {
-            ImGui::Spacing();
-            dibujarBannerEstado(msgPer.c_str(), exitoPer);
         }
         terminarCajaSuave();
 
@@ -3481,7 +3793,7 @@ namespace
                               ImVec2(0.0f, 8.5f * em)))
         {
             ImGui::TableSetupColumn("PRIORIDAD", ImGuiTableColumnFlags_WidthFixed, 6.6f * em);
-            ImGui::TableSetupColumn("VENCIMIENTO", ImGuiTableColumnFlags_WidthFixed, 6.4f * em);
+            ImGui::TableSetupColumn("VENCIMIENTO", ImGuiTableColumnFlags_WidthFixed, 6.8f * em);
             ImGui::TableSetupColumn("INSUMO Y CODIGO", ImGuiTableColumnFlags_WidthFixed, 13.5f * em);
             ImGui::TableSetupColumn("CANT.", ImGuiTableColumnFlags_WidthFixed, 4.4f * em);
             ImGui::TableSetupColumn("ESTADO", ImGuiTableColumnFlags_WidthFixed, 5.4f * em);
@@ -3510,8 +3822,7 @@ namespace
                 }
 
                 ImGui::TableSetColumnIndex(1);
-                ImGui::TextColored(rank == 1 ? Paleta::ERROR_TEXTO : Paleta::TEXTO,
-                                   "%02d/%02d/%04d", fv.dia, fv.mes, fv.anio);
+                dibujarCeldaFechaHora(fv, rank == 1 ? Paleta::ERROR_TEXTO : Paleta::TEXTO);
 
                 ImGui::TableSetColumnIndex(2);
                 ImGui::Text("%s (%s)", item.getNombre().c_str(), item.getSKU().c_str());
@@ -3559,7 +3870,7 @@ namespace
                                   ImVec2(0.0f, 5.2f * em)))
             {
                 ImGui::TableSetupColumn("ORDEN", ImGuiTableColumnFlags_WidthFixed, 4.0f * em);
-                ImGui::TableSetupColumn("VENCIMIENTO", ImGuiTableColumnFlags_WidthFixed, 6.6f * em);
+                ImGui::TableSetupColumn("VENCIMIENTO", ImGuiTableColumnFlags_WidthFixed, 6.8f * em);
                 ImGui::TableSetupColumn("INSUMO", ImGuiTableColumnFlags_WidthFixed, 16.0f * em);
                 ImGui::TableHeadersRow();
 
@@ -3571,7 +3882,7 @@ namespace
                     ImGui::TableSetColumnIndex(0);
                     ImGui::Text("%llu", static_cast<unsigned long long>(i + 1));
                     ImGui::TableSetColumnIndex(1);
-                    ImGui::Text("%02d/%02d/%04d", f.dia, f.mes, f.anio);
+                    dibujarCeldaFechaHora(f);
                     ImGui::TableSetColumnIndex(2);
                     ImGui::Text("%s (%s)", p.getNombre().c_str(), p.getSKU().c_str());
                 }
@@ -3598,8 +3909,6 @@ namespace
         static int movTipoIdx = 0;
         static float movCant = 25.0f;
         static char movDesc[160] = "Compra / reposicion de inventario";
-        static std::string msgKardex;
-        static bool exitoKardex = true;
 
         const bool avlOk = sistema.getKardex().verificarBalanceoAVL();
         const size_t totalReg = sistema.getKardex().totalMovimientos();
@@ -3783,7 +4092,7 @@ namespace
             ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, 2.2f * em);
             ImGui::TableSetupColumn("FECHA",
                                     ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortAscending,
-                                    6.2f * em, 1);
+                                    6.8f * em, 1);
             ImGui::TableSetupColumn("TIPO",
                                     ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortAscending,
                                     9.8f * em, 2);
@@ -3864,7 +4173,7 @@ namespace
                 ImGui::Text("%zu", row + 1);
 
                 ImGui::TableSetColumnIndex(1);
-                ImGui::Text("%02d/%02d/%04d", m.fechaTransaccion.dia, m.fechaTransaccion.mes, m.fechaTransaccion.anio);
+                dibujarCeldaFechaHora(m.fechaTransaccion);
 
                 ImGui::TableSetColumnIndex(2);
                 if (m.tipo == TipoMovimiento::ENTRADA_COMPRA)
@@ -3959,13 +4268,11 @@ namespace
 
             if (sSku.empty())
             {
-                msgKardex = "Ingrese un codigo valido para registrar el movimiento.";
-                exitoKardex = false;
+                notificarError("Codigo invalido", "Ingrese un codigo valido para registrar el movimiento.");
             }
             else if (!std::isfinite(movCant) || movCant <= 0.0f)
             {
-                msgKardex = "La cantidad del movimiento debe ser mayor que cero.";
-                exitoKardex = false;
+                notificarError("Cantidad invalida", "La cantidad del movimiento debe ser mayor que cero.");
             }
             else
             {
@@ -3986,14 +4293,10 @@ namespace
                     prod->aumentarStock(static_cast<int>(std::llround(movCant)));
                 }
                 sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
-                msgKardex = "Movimiento registrado para " + sSku + " (" + sistema.obtenerNombreSKU(sSku) + ").";
-                exitoKardex = true;
+                notificarExito("Movimiento registrado",
+                               "Movimiento registrado para " + sSku + " (" + sistema.obtenerNombreSKU(sSku) + ").");
                 movNombre[0] = '\0';
             }
-        }
-        if (!msgKardex.empty())
-        {
-            dibujarBannerEstado(msgKardex.c_str(), exitoKardex);
         }
         terminarCajaSuave();
         terminarTarjeta();
@@ -4306,17 +4609,11 @@ namespace
         static bool mostrarNuevaOrden = false;
         static Designar::rng_t rngDesorden(20261127ULL);
 
-        static char nuevaOrdenId[32] = "ORD-0013";
         static int idxSkuNueva = 0;
-        static char nuevaSkuManual[64] = "PAN-JAM-001";
-        static int ultimoIdxSkuCombo = -1;
         static int nuevaHora = 9;
         static int nuevoMinuto = 30;
-        static int nuevoTiempoProc = 140;
         static int idxHornoNuevo = 0;
         static int idxPrioNueva = 0;
-        static std::string msgNuevaTarea;
-        static bool exitoNuevaTarea = true;
 
         const char* labelsCriterios[] = {
             "Hora de Entrega (Ascendente)",
@@ -4387,6 +4684,10 @@ namespace
             ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
             ultimoIdxAlgoPlan = idxAlgoPlan;
         }
+        else if (!g_modoTecnico && ultimoTiempoPlanUs < 0.0)
+        {
+            ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
+        }
 
         dibujarEncabezadoSeccion(
             "Planificacion de Produccion",
@@ -4442,6 +4743,15 @@ namespace
                        "CompararPorHoraEntrega (asc), CompararPorTiempoProceso (desc) y CompararPorPrioridad (asc) "
                        "en include/CriteriosOrdenamiento.hpp.");
 
+        auto restablecerJornada = [&]() {
+            jornada = cargarJornadaInicial(sistema);
+            ordenDescendente = direccionNaturalCriterio(idxCriterioPlan);
+            ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
+            ultimoIdxCriterioPlan = idxCriterioPlan;
+            ultimoIdxAlgoPlan = idxAlgoPlan;
+            notificarExito("Jornada restablecida", "Se cargaron nuevamente las ordenes base de produccion.");
+        };
+
         if (g_modoTecnico)
         {
             campoComboAntes("Metodo", "##AlgoPlan", &idxAlgoPlan, labelsMetodos, 3,
@@ -4450,50 +4760,57 @@ namespace
             iconoInfoTecnica("##TipAlgoPlan",
                              "Algoritmo de Ordenamiento Seleccionado",
                              detalleTecnicoMetodo(algoritmosEnum[idxAlgoPlan]));
-        }
 
-        ImGui::Spacing();
-        if (botonPrimario("Aplicar Orden"))
-        {
-            ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
-            ultimoIdxCriterioPlan = idxCriterioPlan;
-            ultimoIdxAlgoPlan = idxAlgoPlan;
-        }
-        ImGui::SameLine();
-        if (botonSecundario("Alterar Orden"))
-        {
-            if (jornada.size() > 1)
+            ImGui::Spacing();
+            if (botonPrimario("Aplicar Orden"))
             {
-                for (Designar::nat_t i = jornada.size() - 1; i > 0; --i)
+                ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
+                ultimoIdxCriterioPlan = idxCriterioPlan;
+                ultimoIdxAlgoPlan = idxAlgoPlan;
+            }
+            ImGui::SameLine();
+            if (botonSecundario("Alterar Orden"))
+            {
+                if (jornada.size() > 1)
                 {
-                    std::uniform_int_distribution<Designar::nat_t> distPos(0, i);
-                    Designar::nat_t j = distPos(rngDesorden);
-                    if (i != j)
+                    for (Designar::nat_t i = jornada.size() - 1; i > 0; --i)
                     {
-                        std::swap(jornada[i], jornada[j]);
+                        std::uniform_int_distribution<Designar::nat_t> distPos(0, i);
+                        Designar::nat_t j = distPos(rngDesorden);
+                        if (i != j)
+                        {
+                            std::swap(jornada[i], jornada[j]);
+                        }
                     }
                 }
+                ultimoTiempoPlanUs = -1.0;
             }
-            ultimoTiempoPlanUs = -1.0;
+            ImGui::SameLine();
+            if (botonSecundario("Restablecer"))
+            {
+                restablecerJornada();
+            }
         }
-        ImGui::SameLine();
-        if (botonSecundario("Restablecer"))
+        else
         {
-            jornada = cargarJornadaInicial(sistema);
-            ordenDescendente = direccionNaturalCriterio(idxCriterioPlan);
-            ultimoTiempoPlanUs = ordenarConDireccion(idxCriterioPlan, idxAlgoPlan, ordenDescendente);
-            ultimoIdxCriterioPlan = idxCriterioPlan;
-            ultimoIdxAlgoPlan = idxAlgoPlan;
+            if (ImGui::GetContentRegionAvail().x > 10.0f * em)
+            {
+                ImGui::SameLine();
+            }
+            if (botonSecundario("Restablecer"))
+            {
+                restablecerJornada();
+            }
         }
         terminarCajaSuave();
 
-        ImGui::Spacing();
-        if (ultimoTiempoPlanUs >= 0.0)
+        if (g_modoTecnico)
         {
-            const char* dirLabel = ordenDescendente ? "Descendente" : "Ascendente";
-            char msgOrdenOk[192];
-            if (g_modoTecnico)
+            ImGui::Spacing();
+            if (ultimoTiempoPlanUs >= 0.0)
             {
+                const char* dirLabel = ordenDescendente ? "Descendente" : "Ascendente";
+                char msgOrdenOk[192];
                 std::snprintf(msgOrdenOk, sizeof(msgOrdenOk),
                               "Orden aplicado por %s (%s) en %.4f ms",
                               Bakery::nombreCriterio(criteriosEnum[idxCriterioPlan]).c_str(),
@@ -4508,16 +4825,8 @@ namespace
             }
             else
             {
-                std::snprintf(msgOrdenOk, sizeof(msgOrdenOk),
-                              "Planificacion ordenada por %s (%s).",
-                              Bakery::nombreCriterio(criteriosEnum[idxCriterioPlan]).c_str(),
-                              dirLabel);
-                dibujarBannerEstado(msgOrdenOk, true);
+                dibujarBannerEstado("Secuencia alterada manualmente. Presione 'Aplicar Orden' para reorganizar.", false);
             }
-        }
-        else
-        {
-            dibujarBannerEstado("Secuencia alterada manualmente. Presione 'Aplicar Orden' para reorganizar.", false);
         }
 
         if (mostrarNuevaOrden)
@@ -4525,24 +4834,13 @@ namespace
             ImGui::Spacing();
             comenzarCajaSuave("##BoxNuevaOrden");
             const Designar::DynArray<ProductoPanaderia*>& productos = sistema.obtenerProductosVendibles();
-            if (!productos.is_empty())
+            if (productos.is_empty())
+            {
+                ImGui::TextDisabled("Registre al menos un producto en '2. Catalogo y Recetas' para crear ordenes.");
+            }
+            else
             {
                 idxSkuNueva = std::clamp(idxSkuNueva, 0, static_cast<int>(productos.size()) - 1);
-                if (ultimoIdxSkuCombo != idxSkuNueva)
-                {
-                    const ProductoPanaderia* pSel = productos[static_cast<Designar::nat_t>(idxSkuNueva)];
-                    if (pSel != nullptr)
-                    {
-                        std::snprintf(nuevaSkuManual, sizeof(nuevaSkuManual), "%s", pSel->getSKU().c_str());
-                        int suma = pSel->getTiempoFermentacion() + pSel->getTiempoHorneado();
-                        if (suma > 0)
-                        {
-                            nuevoTiempoProc = suma;
-                        }
-                    }
-                    ultimoIdxSkuCombo = idxSkuNueva;
-                }
-
                 const ProductoPanaderia* pActual = productos[static_cast<Designar::nat_t>(idxSkuNueva)];
                 if (pActual != nullptr)
                 {
@@ -4570,66 +4868,59 @@ namespace
                         ImGui::EndCombo();
                     }
                 }
-            }
 
-            campoTextoAntes("Orden", "##OrdenNewPlan", nuevaOrdenId, sizeof(nuevaOrdenId), 8.2f * em);
-            ImGui::SameLine();
-            const bool agregarTareaEnter = campoTextoAntes(
-                "Codigo", "##NewPlan", nuevaSkuManual, sizeof(nuevaSkuManual), 9.5f * em, ImGuiInputTextFlags_EnterReturnsTrue
-            );
-
-            campoEnteroAntes("Hora", "##HoraNewPlan", &nuevaHora, 4.2f * em, 0, 0);
-            nuevaHora = std::clamp(nuevaHora, 0, 23);
-            ImGui::SameLine();
-            campoEnteroAntes("Min", "##MinNewPlan", &nuevoMinuto, 4.2f * em, 0, 0);
-            nuevoMinuto = std::clamp(nuevoMinuto, 0, 59);
-            ImGui::SameLine();
-            campoEnteroAntes("Dur.(m)", "##DurNewPlan", &nuevoTiempoProc, 9.2f * em, 5, 15);
-            if (nuevoTiempoProc < 1)
-            {
-                nuevoTiempoProc = 1;
-            }
-
-            const char* hornosOpc[] = {"Horno Rotativo", "Horno de Solera", "Horno de Conveccion"};
-            const char* priosOpc[] = {"1 - Alta", "2 - Media", "3 - Baja"};
-            campoComboAntes("Horno", "##HornoNewPlan", &idxHornoNuevo, hornosOpc, 3, 13.5f * em);
-            ImGui::SameLine();
-            campoComboAntes("Prio.", "##PrioNewPlan", &idxPrioNueva, priosOpc, 3, 9.5f * em);
-
-            if (botonPrimario("Agregar a Jornada") || agregarTareaEnter)
-            {
-                std::string sId  = recortarEspacios(std::string(nuevaOrdenId));
-                std::string sSku = recortarEspacios(std::string(nuevaSkuManual));
-                if (sId.empty() || sSku.empty())
+                pActual = productos[static_cast<Designar::nat_t>(idxSkuNueva)];
+                if (pActual != nullptr)
                 {
-                    msgNuevaTarea = "Ingrese un identificador de orden y un codigo validos.";
-                    exitoNuevaTarea = false;
-                }
-                else
-                {
-                    jornada.append(Bakery::TareaProduccion(
-                        sId, sSku, nuevaHora * 60 + nuevoMinuto, nuevoTiempoProc,
-                        hornosOpc[idxHornoNuevo], idxPrioNueva + 1
-                    ));
-                    ultimoTiempoPlanUs = ordenarConDireccion(
-                        idxCriterioPlan, idxAlgoPlan, ordenDescendente
-                    );
-                    ultimoIdxCriterioPlan = idxCriterioPlan;
-                    ultimoIdxAlgoPlan = idxAlgoPlan;
-
-                    char nextId[32];
-                    std::snprintf(nextId, sizeof(nextId), "ORD-%04llu",
+                    char ordenAuto[32];
+                    std::snprintf(ordenAuto, sizeof(ordenAuto), "ORD-%04llu",
                                   static_cast<unsigned long long>(jornada.size() + 1));
-                    std::snprintf(nuevaOrdenId, sizeof(nuevaOrdenId), "%s", nextId);
-                    msgNuevaTarea = "Orden agregada y jornada reordenada.";
-                    exitoNuevaTarea = true;
+                    const std::string skuAuto = pActual->getSKU();
+                    const int duracionAuto = pActual->getTiempoFermentacion() + pActual->getTiempoHorneado();
+                    char durLbl[32];
+                    std::snprintf(durLbl, sizeof(durLbl), "%d min", duracionAuto);
+
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(Paleta::TEXTO_SUAVE, "Orden:");
+                    ImGui::SameLine();
+                    dibujarPill(ordenAuto, Paleta::SUPERFICIE_CODE, Paleta::TEXTO_CODIGO, g_fuentes.pequenaBold, true);
+                    ImGui::SameLine();
+                    ImGui::TextColored(Paleta::TEXTO_SUAVE, "  Codigo:");
+                    ImGui::SameLine();
+                    dibujarPill(skuAuto.c_str(), Paleta::SUPERFICIE_CODE, Paleta::TEXTO_CODIGO, g_fuentes.pequenaBold, true);
+                    ImGui::SameLine();
+                    ImGui::TextColored(Paleta::TEXTO_SUAVE, "  Duracion:");
+                    ImGui::SameLine();
+                    dibujarPill(durLbl, Paleta::PRIMARIO_SUAVE, Paleta::PRIMARIO, g_fuentes.pequenaBold, true);
+
+                    campoEnteroAntes("Hora", "##HoraNewPlan", &nuevaHora, 4.2f * em, 0, 0);
+                    nuevaHora = std::clamp(nuevaHora, 0, 23);
+                    ImGui::SameLine();
+                    campoEnteroAntes("Min", "##MinNewPlan", &nuevoMinuto, 4.2f * em, 0, 0);
+                    nuevoMinuto = std::clamp(nuevoMinuto, 0, 59);
+
+                    const char* hornosOpc[] = {"Horno Rotativo", "Horno de Solera", "Horno de Conveccion"};
+                    const char* priosOpc[] = {"1 - Alta", "2 - Media", "3 - Baja"};
+                    campoComboAntes("Horno", "##HornoNewPlan", &idxHornoNuevo, hornosOpc, 3, 13.5f * em);
+                    ImGui::SameLine();
+                    campoComboAntes("Prio.", "##PrioNewPlan", &idxPrioNueva, priosOpc, 3, 9.5f * em);
+
+                    if (botonPrimario("Agregar a Jornada"))
+                    {
+                        const std::string sId(ordenAuto);
+                        jornada.append(Bakery::TareaProduccion(
+                            sId, skuAuto, nuevaHora * 60 + nuevoMinuto, duracionAuto,
+                            hornosOpc[idxHornoNuevo], idxPrioNueva + 1
+                        ));
+                        ultimoTiempoPlanUs = ordenarConDireccion(
+                            idxCriterioPlan, idxAlgoPlan, ordenDescendente
+                        );
+                        ultimoIdxCriterioPlan = idxCriterioPlan;
+                        ultimoIdxAlgoPlan = idxAlgoPlan;
+
+                        notificarExito("Orden agregada", "Orden '" + sId + "' (" + skuAuto + ") agregada y jornada reordenada.");
+                    }
                 }
-            }
-            if (!msgNuevaTarea.empty())
-            {
-                ImGui::SameLine();
-                ImGui::TextColored(exitoNuevaTarea ? Paleta::EXITO_TEXTO : Paleta::ERROR_TEXTO,
-                                   "%s", msgNuevaTarea.c_str());
             }
             terminarCajaSuave();
         }
@@ -5153,6 +5444,11 @@ namespace
             if (sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON))
             {
                 estadoPersistencia = "Guardado";
+                notificarExito("Datos guardados", "Estado del sistema guardado en " + RUTA_PERSISTENCIA_JSON + ".");
+            }
+            else
+            {
+                notificarError("Error al guardar", "No se pudo guardar el archivo " + RUTA_PERSISTENCIA_JSON + ".");
             }
         }
         ImGui::SameLine();
@@ -5161,6 +5457,11 @@ namespace
             if (sistema.cargarDatosJSON(RUTA_PERSISTENCIA_JSON))
             {
                 estadoPersistencia = "Recargado";
+                notificarExito("Datos recargados", "Estado recargado desde " + RUTA_PERSISTENCIA_JSON + ".");
+            }
+            else
+            {
+                notificarError("Error al recargar", "No se pudo cargar el archivo " + RUTA_PERSISTENCIA_JSON + ".");
             }
         }
         terminarCajaSuave();
@@ -5187,7 +5488,8 @@ namespace
             ImGuiWindowFlags_NoTitleBar |
             ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_NoCollapse;
+            ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoBringToFrontOnFocus;
 
         ImGui::Begin("BakerySystemMain", nullptr, flagsPanel);
 
@@ -5228,6 +5530,11 @@ namespace
                 if (sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON))
                 {
                     estadoPersistencia = "Guardado";
+                    notificarExito("Datos guardados", "Estado del sistema guardado en " + RUTA_PERSISTENCIA_JSON + ".");
+                }
+                else
+                {
+                    notificarError("Error al guardar", "No se pudo guardar el archivo " + RUTA_PERSISTENCIA_JSON + ".");
                 }
             }
             else if (ImGui::IsKeyPressed(ImGuiKey_R, false))
@@ -5235,6 +5542,11 @@ namespace
                 if (sistema.cargarDatosJSON(RUTA_PERSISTENCIA_JSON))
                 {
                     estadoPersistencia = "Recargado";
+                    notificarExito("Datos recargados", "Estado recargado desde " + RUTA_PERSISTENCIA_JSON + ".");
+                }
+                else
+                {
+                    notificarError("Error al recargar", "No se pudo cargar el archivo " + RUTA_PERSISTENCIA_JSON + ".");
                 }
             }
             else if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false))
@@ -5339,17 +5651,16 @@ namespace
 
             // Boton de Configuracion (Engranaje) al final de las pestanas
             const float gearBtnSz = ImGui::GetFrameHeight();
-            const float xGearDer = limiteDer - gearBtnSz;
+            const float xGearDer = std::max(cardPos.x + padCardX, limiteDer - gearBtnSz);
             if (lineaX + style.ItemSpacing.x + gearBtnSz <= limiteDer)
             {
-                if (xGearDer > lineaX + style.ItemSpacing.x)
-                {
-                    ImGui::SameLine(xGearDer - ImGui::GetWindowPos().x);
-                }
-                else
-                {
-                    ImGui::SameLine();
-                }
+                ImGui::SameLine();
+                const float xActual = ImGui::GetCursorScreenPos().x;
+                ImGui::SetCursorScreenPos(ImVec2(std::max(xActual, xGearDer), ImGui::GetCursorScreenPos().y));
+            }
+            else
+            {
+                ImGui::SetCursorScreenPos(ImVec2(xGearDer, ImGui::GetCursorScreenPos().y));
             }
 
             const bool activoCfg = (pestanaActiva == TAB_CONFIG);
@@ -5549,6 +5860,7 @@ namespace
         }
 
         ImGui::End();
+        renderizarToasts(io);
     }
 } // namespace
 
