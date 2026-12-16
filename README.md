@@ -15,8 +15,6 @@ Proyecto de **Programación III** — **Universidad de Los Andes (ULA)**.
 
 El sistema integra una **Interfaz Gráfica de Escritorio (GUI)** desarrollada con **Dear ImGui v1.91.8** (6 módulos operativos en modo estándar sobre **SDL2/Win32 + OpenGL3**, una pestaña de evaluación técnica al activar `--tecnico`, y una pestaña de **Configuración (Engranaje)** al final de la barra de navegación), persistencia automática en formato JSON, una suite independiente de pruebas unitarias e integrales automatizadas (`assert`) y un modo opcional de línea de comandos (CLI).
 
-> **Documentación alineada:** Este `README.md` y el documento técnico `Documento Técnico Bakery System.docx` reflejan de forma sincronizada el estado real y actualizado del repositorio.
-
 ---
 
 ## Guía Rápida de Ejecución y Evaluación
@@ -239,9 +237,7 @@ bakery-system/
 │   ├── gui.cpp                     # Punto de entrada principal GUI Dear ImGui (make run)
 │   ├── test.cpp                    # Suite de pruebas automatizadas (make test)
 │   └── main.cpp                    # Punto de entrada CLI opcional (make cli)
-├── data/                           # Persistencia JSON en tiempo de ejecución
-├── docs/                           # Informes técnicos y documentación de respaldo
-├── Documento Técnico Bakery System.docx # Documento Técnico de Diseño de Software (SDD)
+├── data/                           # Persistencia JSON generada en tiempo de ejecución (ignorado por Git)
 ├── DESIGNAR/                       # Biblioteca de estructuras de datos ULA (header-only)
 ├── IMGUI/                          # Dear ImGui v1.91.8 + backends OpenGL3 / SDL2 / Win32
 ├── Makefile                        # Compilación multiplataforma (GUI principal, Tests, CLI)
