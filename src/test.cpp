@@ -973,6 +973,75 @@ void probarCasosBordeYMemoria()
         assert(!almDef.tienePerecederos());
     }
 
+    // 9.6 Eliminacion segura de producto y refresco de cache de vendibles (sin UAF)
+    {
+        SistemaPanaderia sisDel;
+        sisDel.cargarDatosPorDefecto();
+        const size_t totalAntes = sisDel.obtenerProductosVendibles().size();
+        assert(totalAntes >= static_cast<size_t>(2));
+        assert(sisDel.eliminarProducto("PAN-CAN-001"));
+        assert(sisDel.eliminarReceta("PAN-CAN-001"));
+
+        const Designar::DynArray<ProductoPanaderia*>& vendiblesDespues = sisDel.obtenerProductosVendibles();
+        assert(vendiblesDespues.size() == totalAntes - 1);
+        for (Designar::nat_t i = 0; i < vendiblesDespues.size(); ++i)
+        {
+            ProductoPanaderia* p = vendiblesDespues[i];
+            assert(p != nullptr);
+            assert(p->getSKU() != "PAN-CAN-001");
+            assert(!p->getNombre().empty());
+        }
+    }
+
+    // 9.7 Soporte de hora, minuto y segundo en struct fecha, Kardex por rango y JSON
+    {
+        assert(fecha::esValida(16, 12, 2026, 17, 3, 41));
+        assert(!fecha::esValida(16, 12, 2026, 24, 0, 0));
+        assert(!fecha::esValida(16, 12, 2026, 12, 60, 0));
+        assert(!fecha::esValida(16, 12, 2026, 12, 0, 60));
+        assert(!fecha::esValida(16, 12, 2026, -1, 0, 0));
+
+        bool lanzoHora = false;
+        try { (void)fecha::crear(16, 12, 2026, 25, 0, 0); }
+        catch (const std::invalid_argument&) { lanzoHora = true; }
+        assert(lanzoHora);
+
+        fecha f1 = fecha::crear(16, 12, 2026, 17, 3, 40);
+        fecha f2 = fecha::crear(16, 12, 2026, 17, 3, 41);
+        assert(f1 < f2);
+
+        KardexInventario kHora;
+        assert(kHora.registrarMovimiento(f2, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA, 5.0, "Tarde"));
+        assert(kHora.registrarMovimiento(f1, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA, 3.0, "Antes"));
+        Designar::DynArray<MovimientoKardex> diaCompleto =
+            kHora.consultarPorRangoFechas({16, 12, 2026}, {16, 12, 2026});
+        assert(diaCompleto.size() == static_cast<size_t>(2));
+        assert(diaCompleto[0].fechaTransaccion == f1);
+        assert(diaCompleto[1].fechaTransaccion == f2);
+
+        const std::string rutaHoraJson = "/tmp/bakery_test_hora.json";
+        SistemaPanaderia sisOrig;
+        sisOrig.cargarDatosPorDefecto();
+        sisOrig.registrarMovimientoInventario({f2, "PAN-JAM-001", TipoMovimiento::VENTA_POS, 1.0, "Venta hora"});
+        assert(sisOrig.guardarDatosJSON(rutaHoraJson));
+
+        SistemaPanaderia sisRec;
+        assert(sisRec.cargarDatosJSON(rutaHoraJson));
+        Designar::DynArray<MovimientoKardex> movsRec =
+            sisRec.getKardex().consultarPorRangoFechas({16, 12, 2026}, {16, 12, 2026});
+        bool halladoHora = false;
+        for (size_t i = 0; i < movsRec.size(); ++i)
+        {
+            if (movsRec[i].descripcion == "Venta hora" && movsRec[i].fechaTransaccion == f2)
+            {
+                halladoHora = true;
+                break;
+            }
+        }
+        assert(halladoHora);
+        std::remove(rutaHoraJson.c_str());
+    }
+
     std::cout << "[OK] Auditoria de memoria, destructores y casos borde (RAII, nullptr, stock 0, entradas invalidas)\n";
 }
 
