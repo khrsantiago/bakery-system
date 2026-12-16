@@ -5619,6 +5619,8 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 g_Height = HIWORD(lParam);
             }
             return 0;
+        case WM_ERASEBKGND:
+            return 1; // Evita parpadeo o pantalla negra al repintar
         case WM_SYSCOMMAND:
             if ((wParam & 0xfff0) == SC_KEYMENU)
             {
@@ -5688,6 +5690,15 @@ int main(int argc, char* argv[])
     }
     wglMakeCurrent(g_MainWindow.hDC, g_hRC);
 
+    // Activar V-Sync en Windows para evitar saturar el driver Intel OpenGL
+    typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);
+    PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT =
+        reinterpret_cast<PFNWGLSWAPINTERVALEXTPROC>(wglGetProcAddress("wglSwapIntervalEXT"));
+    if (wglSwapIntervalEXT != nullptr)
+    {
+        wglSwapIntervalEXT(1);
+    }
+
     ::ShowWindow(hwnd, SW_SHOWDEFAULT);
     ::UpdateWindow(hwnd);
 
@@ -5722,10 +5733,14 @@ int main(int argc, char* argv[])
         {
             break;
         }
-        if (::IsIconic(hwnd))
+        if (::IsIconic(hwnd) || g_Width <= 0 || g_Height <= 0)
         {
-            ::Sleep(10);
+            ::Sleep(16);
             continue;
+        }
+        if (wglGetCurrentContext() != g_hRC)
+        {
+            wglMakeCurrent(g_MainWindow.hDC, g_hRC);
         }
 
         ImGui_ImplOpenGL3_NewFrame();
