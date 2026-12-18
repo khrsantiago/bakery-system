@@ -15,8 +15,6 @@ Proyecto de **Programación III** — **Universidad de Los Andes (ULA)**.
 
 El sistema integra una **Interfaz Gráfica de Escritorio (GUI)** desarrollada con **Dear ImGui v1.91.8** (6 módulos operativos en modo estándar sobre **SDL2/Win32 + OpenGL3**, una pestaña de evaluación técnica al activar `--tecnico`, y una pestaña de **Configuración (Engranaje)** al final de la barra de navegación), persistencia automática en formato JSON, una suite independiente de pruebas unitarias e integrales automatizadas (`assert`) y un modo opcional de línea de comandos (CLI).
 
-> **Documentación alineada:** Este `README.md` y el documento técnico `Documento Técnico Bakery System.docx` reflejan de forma sincronizada el estado real y actualizado del repositorio.
-
 ---
 
 ## Guía Rápida de Ejecución y Evaluación
@@ -79,7 +77,7 @@ La interfaz puede operarse íntegramente desde el teclado:
 | **Trazabilidad de Lotes** | `LoteProduccion.hpp` / `.cpp` | `Designar::SLList<EventoTrazabilidad>` | $O(1)$ inserción | Bitácora cronológica secuencial (*append-only*) de etapas por lote. |
 | **Insumos Perecederos (FEFO)** | `GestionPerecederos.hpp` / `.cpp` | `Designar::DynHeap` (Min-Heap) | $O(1)$ consulta / $O(\log n)$ extracción | Priorización automática de insumos según fecha de vencimiento más temprana. |
 | **Kardex Histórico** | `KardexInventario.hpp` / `.cpp` | `Designar::AVLTree<MovimientoKardex>` | $O(\log n)$ inserción / $O(\log n + k)$ rango | Registro balanceado de entradas, egresos, ventas POS y ajustes por rango de fechas. |
-| **Planificación y Benchmark** | `TareaProduccion.hpp`, `CriteriosOrdenamiento.hpp`, `OrdenamientoProduccion.hpp`, `BenchmarkOrdenamiento.hpp` / `.cpp` | `Designar::DynArray<TareaProduccion>`, `insertion_sort`, `merge_sort`, `quicksort`, `clock_t` | $O(n)$–$O(n^2)$ / $O(n \log n)$ | Planificación de cocina por criterios de negocio y medición comparativa (motor interno en $\mu\text{s}$, presentado en `ms` en la GUI `--tecnico`). |
+| **Planificación y Benchmark** | `TareaProduccion.hpp`, `CriteriosOrdenamiento.hpp`, `OrdenamientoProduccion.hpp`, `BenchmarkOrdenamiento.hpp` / `.cpp` | `Designar::DynArray<TareaProduccion>`, `insertion_sort`, `merge_sort`, `quicksort`, `clock_t` | $O(n)$ – $O(n^2)$ / $O(n \log n)$ | Planificación de cocina por criterios de negocio y medición comparativa (motor interno en $\mu\text{s}$, presentado en `ms` en la GUI `--tecnico`). |
 
 ---
 
@@ -239,9 +237,7 @@ bakery-system/
 │   ├── gui.cpp                     # Punto de entrada principal GUI Dear ImGui (make run)
 │   ├── test.cpp                    # Suite de pruebas automatizadas (make test)
 │   └── main.cpp                    # Punto de entrada CLI opcional (make cli)
-├── data/                           # Persistencia JSON en tiempo de ejecución
-├── docs/                           # Informes técnicos y documentación de respaldo
-├── Documento Técnico Bakery System.docx # Documento Técnico de Diseño de Software (SDD)
+├── data/                           # Persistencia JSON generada en tiempo de ejecución (ignorado por Git)
 ├── DESIGNAR/                       # Biblioteca de estructuras de datos ULA (header-only)
 ├── IMGUI/                          # Dear ImGui v1.91.8 + backends OpenGL3 / SDL2 / Win32
 ├── Makefile                        # Compilación multiplataforma (GUI principal, Tests, CLI)

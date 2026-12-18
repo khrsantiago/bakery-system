@@ -973,7 +973,286 @@ void probarCasosBordeYMemoria()
         assert(!almDef.tienePerecederos());
     }
 
+    // 9.6 Eliminacion segura de producto y refresco de cache de vendibles (sin UAF)
+    {
+        SistemaPanaderia sisDel;
+        sisDel.cargarDatosPorDefecto();
+        const size_t totalAntes = sisDel.obtenerProductosVendibles().size();
+        assert(totalAntes >= static_cast<size_t>(2));
+        assert(sisDel.eliminarProducto("PAN-CAN-001"));
+        assert(sisDel.eliminarReceta("PAN-CAN-001"));
+
+        const Designar::DynArray<ProductoPanaderia*>& vendiblesDespues = sisDel.obtenerProductosVendibles();
+        assert(vendiblesDespues.size() == totalAntes - 1);
+        for (Designar::nat_t i = 0; i < vendiblesDespues.size(); ++i)
+        {
+            ProductoPanaderia* p = vendiblesDespues[i];
+            assert(p != nullptr);
+            assert(p->getSKU() != "PAN-CAN-001");
+            assert(!p->getNombre().empty());
+        }
+    }
+
+    // 9.7 Soporte de hora, minuto y segundo en struct fecha, Kardex por rango y JSON
+    {
+        assert(fecha::esValida(16, 12, 2026, 17, 3, 41));
+        assert(!fecha::esValida(16, 12, 2026, 24, 0, 0));
+        assert(!fecha::esValida(16, 12, 2026, 12, 60, 0));
+        assert(!fecha::esValida(16, 12, 2026, 12, 0, 60));
+        assert(!fecha::esValida(16, 12, 2026, -1, 0, 0));
+
+        bool lanzoHora = false;
+        try { (void)fecha::crear(16, 12, 2026, 25, 0, 0); }
+        catch (const std::invalid_argument&) { lanzoHora = true; }
+        assert(lanzoHora);
+
+        fecha f1 = fecha::crear(16, 12, 2026, 17, 3, 40);
+        fecha f2 = fecha::crear(16, 12, 2026, 17, 3, 41);
+        assert(f1 < f2);
+
+        KardexInventario kHora;
+        assert(kHora.registrarMovimiento(f2, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA, 5.0, "Tarde"));
+        assert(kHora.registrarMovimiento(f1, "MP-HAR-001", TipoMovimiento::ENTRADA_COMPRA, 3.0, "Antes"));
+        Designar::DynArray<MovimientoKardex> diaCompleto =
+            kHora.consultarPorRangoFechas({16, 12, 2026}, {16, 12, 2026});
+        assert(diaCompleto.size() == static_cast<size_t>(2));
+        assert(diaCompleto[0].fechaTransaccion == f1);
+        assert(diaCompleto[1].fechaTransaccion == f2);
+
+        const std::string rutaHoraJson = "/tmp/bakery_test_hora.json";
+        SistemaPanaderia sisOrig;
+        sisOrig.cargarDatosPorDefecto();
+        sisOrig.registrarMovimientoInventario({f2, "PAN-JAM-001", TipoMovimiento::VENTA_POS, 1.0, "Venta hora"});
+        assert(sisOrig.guardarDatosJSON(rutaHoraJson));
+
+        SistemaPanaderia sisRec;
+        assert(sisRec.cargarDatosJSON(rutaHoraJson));
+        Designar::DynArray<MovimientoKardex> movsRec =
+            sisRec.getKardex().consultarPorRangoFechas({16, 12, 2026}, {16, 12, 2026});
+        bool halladoHora = false;
+        for (size_t i = 0; i < movsRec.size(); ++i)
+        {
+            if (movsRec[i].descripcion == "Venta hora" && movsRec[i].fechaTransaccion == f2)
+            {
+                halladoHora = true;
+                break;
+            }
+        }
+        assert(halladoHora);
+        std::remove(rutaHoraJson.c_str());
+    }
+
     std::cout << "[OK] Auditoria de memoria, destructores y casos borde (RAII, nullptr, stock 0, entradas invalidas)\n";
+}
+
+void probarEstresYRegresiones()
+{
+    // 10.1 Estres de volumen: HashMap + POS + eliminaciones (1000 productos)
+    {
+        SistemaPanaderia sys;
+        for (int i = 0; i < 1000; ++i)
+        {
+            const std::string sku = "PAN-STR-" + std::to_string(i);
+            auto* p = new ProductoPanaderia(
+                sku, "Pan \"Stress\" \\ #" + std::to_string(i),
+                static_cast<TipoMasaBase>(i % 6), 60.0, 120, 28.0, 30, 200,
+                0.88, 100, 10, {15, 11, 2026, 10, 0, 0}, 5.50, 2.25
+            );
+            assert(sys.registrarProducto(p, true));
+        }
+        assert(sys.obtenerListaProductos().size() == static_cast<size_t>(1000));
+        assert(sys.obtenerProductosVendibles().size() == static_cast<size_t>(1000));
+        for (int i = 0; i < 1000; ++i)
+        {
+            const std::string sku = "PAN-STR-" + std::to_string(i);
+            assert(sys.registrarVentaPOS(sku, 50, {10, 11, 2026, 8, i % 60, i % 60}));
+            assert(!sys.registrarVentaPOS(sku, 51, {10, 11, 2026, 8, 0, 0}));
+        }
+        for (int i = 0; i < 500; ++i)
+        {
+            assert(sys.eliminarProducto("PAN-STR-" + std::to_string(i)));
+            assert(!sys.eliminarProducto("PAN-STR-" + std::to_string(i)));
+        }
+        assert(sys.obtenerListaProductos().size() == static_cast<size_t>(500));
+        assert(sys.obtenerProductosVendibles().size() == static_cast<size_t>(500));
+        assert(sys.getKardex().totalMovimientos() == static_cast<size_t>(1000));
+        assert(sys.getKardex().verificarBalanceoAVL());
+    }
+
+    // 10.2 Estres Kardex AVL (2000 movimientos) + rechazo de NaN/Inf
+    {
+        KardexInventario k;
+        assert(!k.registrarMovimiento({10, 11, 2026}, "MP-BAD", TipoMovimiento::ENTRADA_COMPRA,
+                                      std::numeric_limits<double>::quiet_NaN(), "NaN"));
+        assert(!k.registrarMovimiento({10, 11, 2026}, "MP-BAD", TipoMovimiento::ENTRADA_COMPRA,
+                                      std::numeric_limits<double>::infinity(), "Inf"));
+        assert(!k.registrarMovimiento({10, 11, 2026}, "MP-BAD", TipoMovimiento::ENTRADA_COMPRA,
+                                      -std::numeric_limits<double>::infinity(), "-Inf"));
+
+        for (int i = 0; i < 2000; ++i)
+        {
+            const int dia = (i % 28) + 1;
+            const int mes = ((i / 28) % 12) + 1;
+            const int anio = 2025 + ((i / 336) % 3);
+            const int hora = i % 24;
+            const int min = (i * 7) % 60;
+            const int seg = (i * 13) % 60;
+            assert(k.registrarMovimiento(
+                {dia, mes, anio, hora, min, seg},
+                "MP-K-" + std::to_string(i % 25),
+                static_cast<TipoMovimiento>(i % 4),
+                1.5 * (i % 10 + 1),
+                "Stress " + std::to_string(i)
+            ));
+        }
+        assert(k.totalMovimientos() == static_cast<size_t>(2000));
+        assert(k.verificarBalanceoAVL());
+    }
+
+    // 10.3 Estres Perecederos FEFO (500 lotes + despacho ordenado)
+    {
+        SistemaPanaderia sys;
+        for (int i = 0; i < 500; ++i)
+        {
+            const int dia = ((i * 17) % 28) + 1;
+            const int mes = ((i * 5) % 12) + 1;
+            const int anio = 2026 + (i % 4);
+            const int hora = (i * 3) % 24;
+            const std::string sku = "MP-PER-" + std::to_string(i % 20);
+            sys.registrarPerecedero(ProductoPanaderia(
+                sku, "Insumo " + std::to_string(i % 20),
+                TipoMasaBase::BLANDA_ENRIQUECIDA, 0, 0, 0, 0, 0, 1.0, 5, 1,
+                {dia, mes, anio, hora, 0, 0}, 2.0
+            ));
+        }
+        assert(sys.totalPerecederos() == static_cast<size_t>(500));
+        assert(sys.obtenerProductosVendibles().is_empty());
+        fecha prev{1, 1, 1900, 0, 0, 0};
+        int despachados = 0;
+        while (sys.tienePerecederos())
+        {
+            ProductoPanaderia p = sys.despacharProximoAVencer();
+            assert(!(p.getFechaVencimiento() < prev));
+            prev = p.getFechaVencimiento();
+            ++despachados;
+        }
+        assert(despachados == 500);
+        assert(sys.getKardex().totalMovimientos() == static_cast<size_t>(500));
+        assert(sys.getKardex().verificarBalanceoAVL());
+    }
+
+    // 10.4 Estres Lotes SLList (100 lotes x 20 eventos)
+    {
+        SistemaPanaderia sys;
+        for (int i = 0; i < 100; ++i)
+        {
+            LoteProduccion lote("LOT-" + std::to_string(i), "PAN-JAM-001", 25.0 + i, {10, 11, 2026, 6, 0, 0});
+            for (int e = 0; e < 20; ++e)
+            {
+                assert(lote.registrarEvento("Etapa " + std::to_string(e), "Desc " + std::to_string(e),
+                                            "Operador", {10, 11, 2026, 6, e % 60, 0}));
+            }
+            sys.registrarLote(lote);
+        }
+        assert(sys.getLotes().size() == static_cast<size_t>(100));
+        assert(sys.getLotes()[99].getEventos().size() == static_cast<size_t>(20));
+    }
+
+    // 10.5 Estres Recetas profundas/anchas + rechazo de NaN/Inf en rendimiento/cantidad
+    {
+        ProductoPanaderia p("PAN-DEEP-1", "Pan Profundo", TipoMasaBase::MADRE_ACIDA,
+                            70.0, 180, 26.0, 35, 220, 0.90, 10, 2, {15, 11, 2026}, 10.0, 4.0);
+        Receta r(p);
+        NodoReceta* raiz = r.getRaiz();
+        assert(!r.agregarElemento(raiz, ElementoReceta("SUB-NAN", 0.5, "kg",
+                                                       std::numeric_limits<double>::quiet_NaN(),
+                                                       TipoElementoReceta::SUB_RECETA)));
+        assert(!r.agregarElemento(raiz, ElementoReceta("SUB-INF", 0.5, "kg",
+                                                       std::numeric_limits<double>::infinity(),
+                                                       TipoElementoReceta::SUB_RECETA)));
+        assert(!r.agregarElemento(raiz, ElementoReceta("SUB-ZERO", 0.5, "kg", 0.0,
+                                                       TipoElementoReceta::SUB_RECETA)));
+        assert(!r.agregarElemento(raiz, ElementoReceta("SUB-OVER", 0.5, "kg", 1.5,
+                                                       TipoElementoReceta::SUB_RECETA)));
+
+        for (int s = 0; s < 15; ++s)
+        {
+            const std::string subSku = "SUB-S-" + std::to_string(s);
+            assert(r.agregarElemento(raiz, ElementoReceta(subSku, 1.0 / 15.0, "kg", 0.95,
+                                                          TipoElementoReceta::SUB_RECETA)));
+            NodoReceta* sub = r.buscarElemento(subSku);
+            assert(sub != nullptr);
+            for (int m = 0; m < 6; ++m)
+            {
+                assert(r.agregarElemento(sub, ElementoReceta("MP-ING-" + std::to_string(m), 0.1, "kg")));
+            }
+        }
+        assert(r.validarJerarquia());
+        Designar::DynArray<ElementoReceta> ins;
+        r.calcularMateriasPrimas(500.0, ins);
+        assert(ins.size() == static_cast<size_t>(6));
+        for (size_t i = 0; i < ins.size(); ++i)
+        {
+            assert(std::isfinite(ins[i].getCantidad()) && ins[i].getCantidad() > 0.0);
+        }
+    }
+
+    // 10.6 Regresion: saneamiento y proteccion anti-overflow en ProductoPanaderia
+    {
+        const double nanVal = std::numeric_limits<double>::quiet_NaN();
+        const double infVal = std::numeric_limits<double>::infinity();
+        ProductoPanaderia pSan("PAN-SAN-1", "Pan Saneado", TipoMasaBase::INTEGRAL,
+                               nanVal, -10, infVal, -5, 180, nanVal, -50, -3,
+                               {15, 11, 2026}, nanVal, infVal);
+        assert(pSan.getPorcentajeHidratacion() == 0.0);
+        assert(pSan.getTiempoFermentacion() == 0);
+        assert(pSan.getTemperaturaFermentacion() == 0.0);
+        assert(pSan.getTiempoHorneado() == 0);
+        assert(pSan.getRendimientoMasa() == 1.0);
+        assert(pSan.getStockActual() == 0);
+        assert(pSan.getStockMinimo() == 0);
+        assert(pSan.getPrecioVenta() == 0.0);
+        assert(pSan.getCostoUnitario() == 0.0);
+
+        pSan.setStockActual(std::numeric_limits<int>::max() - 5);
+        pSan.aumentarStock(100);
+        assert(pSan.getStockActual() == std::numeric_limits<int>::max());
+    }
+
+    // 10.7 Regresion: persistencia JSON atomica y fuzzing de archivos malformados/extremos
+    {
+        const std::string rutaAtomica = "/tmp/bakery_test_atomico.json";
+        SistemaPanaderia sys;
+        sys.cargarDatosPorDefecto();
+        assert(sys.guardarDatosJSON(rutaAtomica));
+        assert(!std::filesystem::exists(rutaAtomica + ".tmp"));
+
+        SistemaPanaderia rec;
+        assert(rec.cargarDatosJSON(rutaAtomica));
+        assert(rec.obtenerListaProductos().size() == sys.obtenerListaProductos().size());
+        std::filesystem::remove(rutaAtomica);
+
+        const char* malos[] = {
+            "",
+            "{",
+            "[]",
+            "{\"productos\": [{\"sku\": \"PAN-X\", \"tipoMasa\": 99999, \"stockActual\": 1e20, \"fechaVencimiento\": {\"dia\": 31, \"mes\": 2, \"anio\": 2026}}]}",
+            "{\"recetas\": [{\"sku\": \"PAN-BAD\", \"nodosReceta\": [{\"padreIndice\": -1}, {\"padreIndice\": 999999, \"sku\": \"MP-1\", \"cantidad\": 1.0}]}]}",
+            "{\"kardex\": [{\"fecha\": {\"dia\": 1, \"mes\": 1, \"anio\": 2026, \"hora\": 99}, \"tipo\": -5, \"cantidad\": 1e308}]}"
+        };
+        for (int m = 0; m < 6; ++m)
+        {
+            const std::string fpath = "/tmp/bakery_test_fuzz_" + std::to_string(m) + ".json";
+            std::ofstream f(fpath);
+            f << malos[m];
+            f.close();
+            SistemaPanaderia tmp;
+            (void)tmp.cargarDatosJSON(fpath);
+            std::filesystem::remove(fpath);
+        }
+    }
+
+    std::cout << "[OK] Pruebas de estres y regresiones (volumen, NaN/Inf, anti-overflow, JSON atomico/fuzzing)\n";
 }
 
 int main()
@@ -991,6 +1270,7 @@ int main()
     probarPersistenciaJSON();
     probarBenchmarkOrdenamiento();
     probarCasosBordeYMemoria();
+    probarEstresYRegresiones();
 
     std::cout << "====================================================\n";
     std::cout << "  TODAS LAS ASERCIONES PASARON CON EXITO\n";

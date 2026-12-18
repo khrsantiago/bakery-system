@@ -1,6 +1,7 @@
 #ifndef LOTE_PRODUCCION_HPP
 #define LOTE_PRODUCCION_HPP
 
+#include <cstdio>
 #include <string>
 #include <iostream>
 #include <list.hpp> // DeSiGNAR: SLList
@@ -16,8 +17,12 @@ struct EventoTrazabilidad
 
     void mostrarInfo() const
     {
-        std::cout << "  [" << fechaEvento.dia << "/" << fechaEvento.mes << "/" << fechaEvento.anio << "] "
-                  << etapa << " | " << descripcion 
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%02d/%02d/%04d %02d:%02d:%02d",
+                      fechaEvento.dia, fechaEvento.mes, fechaEvento.anio,
+                      fechaEvento.hora, fechaEvento.minuto, fechaEvento.segundo);
+        std::cout << "  [" << buf << "] "
+                  << etapa << " | " << descripcion
                   << " (Responsable: " << responsable << ")\n";
     }
 };
