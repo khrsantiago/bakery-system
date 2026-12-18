@@ -61,6 +61,9 @@ bool Receta::agregarElemento(NodoReceta* padre, const ElementoReceta& elemento)
         elemento.getCodigoSKU().empty() ||
         !std::isfinite(elemento.getCantidad()) ||
         elemento.getCantidad() <= 0.0 ||
+        !std::isfinite(elemento.getFactorRendimiento()) ||
+        elemento.getFactorRendimiento() <= 0.0 ||
+        elemento.getFactorRendimiento() > 1.0 ||
         elemento.getCodigoSKU() == codigoSKU)
     {
         return false;

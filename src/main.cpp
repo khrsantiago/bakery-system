@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <vector>
 #include "SistemaPanaderia.hpp"
 
 namespace
@@ -11,6 +13,10 @@ namespace
 
     void pausar()
     {
+        if (!std::cin || std::cin.eof())
+        {
+            return;
+        }
         std::cout << "\nPresione ENTER para continuar...";
         std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
     }
@@ -42,7 +48,10 @@ namespace
     {
         std::cout << prompt;
         std::string linea;
-        std::getline(std::cin, linea);
+        if (!std::getline(std::cin, linea))
+        {
+            return porDefecto;
+        }
         linea = recortarEspacios(linea);
         return linea.empty() ? porDefecto : linea;
     }
@@ -51,7 +60,10 @@ namespace
     {
         std::cout << prompt;
         std::string linea;
-        std::getline(std::cin, linea);
+        if (!std::getline(std::cin, linea))
+        {
+            return porDefecto;
+        }
         linea = recortarEspacios(linea);
         if (linea.empty())
         {
@@ -77,7 +89,10 @@ namespace
     {
         std::cout << prompt;
         std::string linea;
-        std::getline(std::cin, linea);
+        if (!std::getline(std::cin, linea))
+        {
+            return porDefecto;
+        }
         linea = recortarEspacios(linea);
         if (linea.empty())
         {
@@ -87,7 +102,7 @@ namespace
         {
             size_t idx = 0;
             double val = std::stod(linea, &idx);
-            if (idx == linea.size())
+            if (idx == linea.size() && std::isfinite(val))
             {
                 return val;
             }
@@ -103,7 +118,10 @@ namespace
     {
         std::cout << prompt;
         std::string linea;
-        std::getline(std::cin, linea);
+        if (!std::getline(std::cin, linea))
+        {
+            return porDefecto;
+        }
         linea = recortarEspacios(linea);
         if (linea.empty())
         {
@@ -118,6 +136,14 @@ namespace
         std::cout << "[!] Fecha no valida. Se usara "
                   << porDefecto.dia << "/" << porDefecto.mes << "/" << porDefecto.anio << ".\n";
         return porDefecto;
+    }
+
+    bool esFechaAnteriorAHoy(const fecha& f)
+    {
+        const fecha hoy = obtenerFechaActual();
+        const fecha fSolo{f.dia, f.mes, f.anio, 0, 0, 0};
+        const fecha hoySolo{hoy.dia, hoy.mes, hoy.anio, 0, 0, 0};
+        return fSolo < hoySolo;
     }
 
     bool confirmarSiNo(const std::string& prompt)
@@ -217,6 +243,10 @@ namespace
                                            "] o SKU (ENTER = #" + std::to_string(inicio + 1) + "): ";
 
             std::string entrada = leerLinea(prompt);
+            if (!std::cin || std::cin.eof())
+            {
+                return nullptr;
+            }
 
             if (entrada == "n" || entrada == "N")
             {
@@ -271,19 +301,22 @@ namespace
                     {
                         return productos[num - 1];
                     }
-                    std::cout << " [!] Numero fuera de rango [1-" << total << "].\n";
-                    continue;
                 }
                 catch (...)
                 {
                 }
             }
 
-            // Intentar buscar por SKU en O(1)
-            ProductoPanaderia* encontrado = sistema.buscarProductoVendible(entrada);
+            // Intentar buscar por SKU en O(1) (incluye SKUs numericos)
+            ProductoPanaderia* encontrado = sistema.buscarProductoVendible(aMayusculas(entrada));
             if (encontrado != nullptr)
             {
                 return encontrado;
+            }
+            if (esNumero)
+            {
+                std::cout << " [!] Numero fuera de rango [1-" << total << "] y no coincide con ningun SKU.\n";
+                continue;
             }
             std::cout << " [!] No se encontro ningun producto con numero o SKU '" << entrada << "'.\n";
         }
@@ -327,9 +360,13 @@ namespace
             std::cout << "  4. Cancelar\n";
 
             int acc = leerEntero(" Seleccione una opcion [1-4]: ", 3);
+            if (!std::cin || std::cin.eof())
+            {
+                break;
+            }
             if (acc == 1)
             {
-                std::string skuSub = leerLinea("   SKU de la sub-receta (ej. SUB-MAS-001): ");
+                std::string skuSub = aMayusculas(leerLinea("   SKU de la sub-receta (ej. SUB-MAS-001): "));
                 if (skuSub.empty())
                 {
                     std::cout << "   [!] El SKU de la sub-receta no puede estar vacio.\n";
@@ -340,14 +377,55 @@ namespace
                     skuSub = "SUB-" + skuSub;
                     std::cout << "   [i] Prefijo normalizado a sub-receta: " << skuSub << "\n";
                 }
+                if (nuevaReceta->buscarElemento(skuSub) != nullptr)
+                {
+                    std::cout << "   [!] Ya existe una sub-receta con el SKU '" << skuSub << "' en esta receta.\n";
+                    continue;
+                }
                 asegurarNombreSKU(sistema, skuSub);
                 double cantSub = leerDouble("   Cantidad de esta sub-receta por kg final (ej. 0.55): ", 0.50);
                 double rendSub = leerDouble("   Factor de rendimiento de la sub-receta (0.1 - 1.0) [1.0]: ", 1.0);
                 std::string umSub = leerLinea("   Unidad de medida [kg]: ", "kg");
 
-                if (cantSub <= 0.0 || rendSub <= 0.0 || rendSub > 1.0)
+                if (!std::isfinite(cantSub) || !std::isfinite(rendSub) ||
+                    cantSub <= 0.0 || rendSub <= 0.0 || rendSub > 1.0)
                 {
                     std::cout << "   [!] Cantidad o rendimiento invalido.\n";
+                    continue;
+                }
+
+                std::vector<ElementoReceta> materiasTemp;
+                while (true)
+                {
+                    std::string skuHijo = aMayusculas(leerLinea("     SKU materia prima de la sub-receta (ENTER para terminar): "));
+                    if (!std::cin || std::cin.eof() || skuHijo.empty())
+                    {
+                        break;
+                    }
+                    if (skuHijo == producto->getSKU() ||
+                        skuHijo.rfind("PAN-", 0) == 0 ||
+                        skuHijo.rfind("SUB-", 0) == 0)
+                    {
+                        std::cout << "     [!] Debe ingresar una materia prima (no producto final ni sub-receta).\n";
+                        continue;
+                    }
+                    asegurarNombreSKU(sistema, skuHijo);
+                    double cantHijo = leerDouble("     Cantidad por kg de sub-receta: ", 0.10);
+                    std::string umHijo = leerLinea("     Unidad de medida [kg]: ", "kg");
+                    if (!std::isfinite(cantHijo) || cantHijo <= 0.0)
+                    {
+                        std::cout << "     [!] Cantidad invalida (debe ser > 0).\n";
+                        continue;
+                    }
+                    materiasTemp.emplace_back(skuHijo, cantHijo, umHijo, 1.0, TipoElementoReceta::MATERIA_PRIMA);
+                    std::cout << "     [+] Materia prima preparada: " << skuHijo
+                              << " (" << sistema.obtenerNombreSKU(skuHijo) << ")\n";
+                }
+
+                if (materiasTemp.empty())
+                {
+                    std::cout << "   [!] La sub-receta '" << skuSub
+                              << "' no recibio materias primas y no fue agregada.\n";
                     continue;
                 }
 
@@ -358,37 +436,16 @@ namespace
                     continue;
                 }
                 NodoReceta* nodoSub = nuevaReceta->buscarElemento(skuSub);
-                int hijosSub = 0;
                 if (nodoSub != nullptr)
                 {
-                    while (true)
+                    for (const auto& mp : materiasTemp)
                     {
-                        std::string skuHijo = leerLinea("     SKU materia prima de la sub-receta (ENTER para terminar): ");
-                        if (skuHijo.empty())
-                        {
-                            break;
-                        }
-                        asegurarNombreSKU(sistema, skuHijo);
-                        double cantHijo = leerDouble("     Cantidad por kg de sub-receta: ", 0.10);
-                        std::string umHijo = leerLinea("     Unidad de medida [kg]: ", "kg");
-                        if (cantHijo > 0.0 &&
-                            nuevaReceta->agregarElemento(
-                                nodoSub, ElementoReceta(skuHijo, cantHijo, umHijo, 1.0, TipoElementoReceta::MATERIA_PRIMA)))
+                        if (nuevaReceta->agregarElemento(nodoSub, mp))
                         {
                             ++componentesAgregados;
-                            ++hijosSub;
-                            std::cout << "     [+] Materia prima agregada: " << skuHijo
-                                      << " (" << sistema.obtenerNombreSKU(skuHijo) << ")\n";
                         }
                     }
-                }
-                if (hijosSub > 0)
-                {
                     ++componentesAgregados;
-                }
-                else
-                {
-                    std::cout << "   [!] La sub-receta '" << skuSub << "' no recibio materias primas.\n";
                 }
             }
             else if (acc == 2)
@@ -486,6 +543,11 @@ int main()
         std::cout << "==================================================\n";
 
         opcion = leerEntero("Seleccione una opcion [1-7]: ", 0);
+        if (!std::cin || std::cin.eof())
+        {
+            std::cout << "\n[i] Fin de entrada detectado. Cerrando Bakery System...\n";
+            break;
+        }
         if (opcion < 1 || opcion > 7)
         {
             std::cout << "[!] Entrada invalida. Ingrese un numero del 1 al 7.\n";
@@ -602,14 +664,30 @@ int main()
                 }
 
                 double cantidadDeseada = leerDouble(" Ingrese la cantidad a producir en kg [10.0]: ", 10.0);
-                if (cantidadDeseada <= 0.0)
+                if (!std::isfinite(cantidadDeseada) || cantidadDeseada <= 0.0 || cantidadDeseada > 100000.0)
                 {
-                    std::cout << "[!] La cantidad debe ser mayor que 0.\n";
+                    std::cout << "[!] La cantidad debe estar entre 0 y 100000 kg.\n";
                     pausar();
                     break;
                 }
 
-                sistema.generarReporteCocina(prod->getSKU(), cantidadDeseada);
+                Designar::DynArray<ElementoReceta> insumosOrden;
+                if (!sistema.procesarPedidoProduccion(prod->getSKU(), cantidadDeseada, insumosOrden))
+                {
+                    std::cout << "[!] No se pudo procesar la orden de produccion.\n";
+                    pausar();
+                    break;
+                }
+
+                std::cout << "\n[+] Orden procesada para " << prod->getNombre()
+                          << " (" << prod->getSKU() << ") - " << cantidadDeseada << " kg\n";
+                for (size_t i = 0; i < insumosOrden.size(); ++i)
+                {
+                    const ElementoReceta& ins = insumosOrden[i];
+                    std::cout << "  [" << (i + 1) << "] " << ins.getCodigoSKU()
+                              << " (" << sistema.obtenerNombreSKU(ins.getCodigoSKU()) << ") : "
+                              << ins.getCantidad() << " " << ins.getUnidadMedida() << "\n";
+                }
 
                 int unidadesProducidas = static_cast<int>(std::llround(cantidadDeseada));
                 if (unidadesProducidas < 1)
@@ -686,9 +764,30 @@ int main()
                         double rend = leerDouble(" Rendimiento de masa (0.1 - 1.0) [0.90]: ", 0.90);
                         int stockAct = leerEntero(" Stock inicial (unidades) [20]: ", 20);
                         int stockMin = leerEntero(" Stock minimo (unidades) [5]: ", 5);
-                        fecha fVenc = leerFecha(" Fecha de vencimiento (Dia Mes Anio) [30 11 2026]: ", {30, 11, 2026});
+                        const fecha fDefProd = obtenerFechaActual();
+                        const std::string promptFVenc = " Fecha de vencimiento (Dia Mes Anio) [" +
+                                                        std::to_string(fDefProd.dia) + " " +
+                                                        std::to_string(fDefProd.mes) + " " +
+                                                        std::to_string(fDefProd.anio) + "]: ";
+                        fecha fVenc = leerFecha(promptFVenc, fDefProd);
+                        if (esFechaAnteriorAHoy(fVenc))
+                        {
+                            std::cout << "[!] La fecha de vencimiento no puede ser anterior al dia de hoy. Registro cancelado.\n";
+                            pausar();
+                            break;
+                        }
                         double costoProd = leerDouble(" Costo de produccion unitario ($) [3.00]: ", 3.00);
                         double precioVenta = leerDouble(" Precio de venta al publico ($) [5.00]: ", 5.00);
+
+                        if (hidratacion < 0.0 || tFerm < 0 || tHorn < 0 ||
+                            rend <= 0.0 || rend > 1.0 ||
+                            stockAct < 0 || stockMin < 0 ||
+                            costoProd < 0.0 || precioVenta < 0.0)
+                        {
+                            std::cout << "[!] Uno o mas valores numericos estan fuera de rango valido. Registro cancelado.\n";
+                            pausar();
+                            break;
+                        }
 
                         ProductoPanaderia* nuevo = new ProductoPanaderia(
                             sku, nombre, masa, hidratacion, tFerm, tempFerm,
@@ -790,9 +889,17 @@ int main()
                             std::string etapa = leerLinea(" Ingrese la etapa (ej. Enfriamiento, Despacho): ");
                             std::string desc = leerLinea(" Ingrese la descripcion: ");
                             std::string resp = leerLinea(" Ingrese el responsable: ");
-                            loteSel.registrarEvento(etapa, desc, resp, obtenerFechaActual());
-                            sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
-                            std::cout << "\n[+] Evento agregado a la lista simplemente enlazada.\n\n";
+                            if (etapa.empty())
+                            {
+                                std::cout << " [!] La etapa no puede estar vacia.\n";
+                            }
+                            else
+                            {
+                                loteSel.registrarEvento(etapa, desc.empty() ? "Sin descripcion" : desc,
+                                                        resp.empty() ? "Operador CLI" : resp, obtenerFechaActual());
+                                sistema.guardarDatosJSON(RUTA_PERSISTENCIA_JSON);
+                                std::cout << "\n[+] Evento agregado a la lista simplemente enlazada.\n\n";
+                            }
                         }
                         sistema.mostrarHistorialLote(loteSel);
                     }
@@ -810,6 +917,12 @@ int main()
                         std::string codDef = "LOT-" + std::to_string(lotes.size() + 1);
                         std::string codLote = leerLinea(" Codigo de lote [" + codDef + "]: ", codDef);
                         double cant = leerDouble(" Cantidad planificada (kg) [10.0]: ", 10.0);
+                        if (!std::isfinite(cant) || cant <= 0.0 || cant > 100000.0)
+                        {
+                            std::cout << " [!] La cantidad planificada debe estar entre 0 y 100000 kg.\n";
+                            pausar();
+                            break;
+                        }
                         LoteProduccion nuevo(codLote, prod->getSKU(), cant, hoy);
                         nuevo.registrarEvento("Creacion", "Lote registrado manualmente", "Operador CLI", hoy);
                         sistema.registrarLote(nuevo);
@@ -894,8 +1007,26 @@ int main()
                         asegurarNombreSKU(sistema, skuPer);
                         std::string nomPer = sistema.obtenerNombreSKU(skuPer);
                         int stockPer = leerEntero(" Cantidad en almacen [10]: ", 10);
-                        fecha fVenc = leerFecha(" Fecha de vencimiento (Dia Mes Anio) [25 11 2026]: ", {25, 11, 2026});
+                        const fecha fDefPer = obtenerFechaActual();
+                        const std::string promptFPer = " Fecha de vencimiento (Dia Mes Anio) [" +
+                                                       std::to_string(fDefPer.dia) + " " +
+                                                       std::to_string(fDefPer.mes) + " " +
+                                                       std::to_string(fDefPer.anio) + "]: ";
+                        fecha fVenc = leerFecha(promptFPer, fDefPer);
+                        if (esFechaAnteriorAHoy(fVenc))
+                        {
+                            std::cout << "[!] No se pueden registrar insumos con fecha de vencimiento anterior al dia de hoy. Operacion cancelada.\n";
+                            pausar();
+                            break;
+                        }
                         double costoPer = leerDouble(" Costo unitario ($) [2.50]: ", 2.50);
+
+                        if (stockPer <= 0 || stockPer > 1000000 || costoPer < 0.0)
+                        {
+                            std::cout << "[!] Cantidad (1..1000000) o costo (>= 0) invalidos. Operacion cancelada.\n";
+                            pausar();
+                            break;
+                        }
 
                         ProductoPanaderia nuevoPer(skuPer, nomPer, TipoMasaBase::BLANDA_ENRIQUECIDA,
                                                    0, 0, 0, 0, 0, 1.0, stockPer, 5, fVenc, costoPer);
@@ -928,12 +1059,12 @@ int main()
                 }
                 else if (subopc == 2)
                 {
-                    sistema.consultarKardexPorRangoFechas({1, 1, 2020}, {31, 12, 2030});
+                    sistema.getKardex().mostrarHistorialCompleto();
                 }
                 else if (subopc == 3)
                 {
                     mostrarInsumosConocidos(sistema);
-                    std::string skuMov = leerLinea(" Ingrese el SKU del producto o insumo: ");
+                    std::string skuMov = aMayusculas(leerLinea(" Ingrese el SKU del producto o insumo: "));
                     if (!skuMov.empty())
                     {
                         asegurarNombreSKU(sistema, skuMov);
@@ -942,6 +1073,12 @@ int main()
                                                   ? TipoMovimiento::AJUSTE_INVENTARIO
                                                   : TipoMovimiento::ENTRADA_COMPRA;
                         double cantMov = leerDouble(" Cantidad [25.0]: ", 25.0);
+                        if (!std::isfinite(cantMov) || cantMov <= 0.0 || cantMov > 1000000.0)
+                        {
+                            std::cout << "[!] La cantidad debe estar entre 0 y 1000000.\n";
+                            pausar();
+                            break;
+                        }
                         std::string descMov = leerLinea(" Descripcion del movimiento: ",
                                                         "Movimiento manual de inventario");
                         fecha hoy = obtenerFechaActual();

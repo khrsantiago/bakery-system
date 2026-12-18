@@ -1,5 +1,7 @@
 #include "ProductoPanaderia.hpp"
+#include <cmath>
 #include <iomanip>
+#include <limits>
 
 ProductoPanaderia::ProductoPanaderia(): tipoMasaBase(TipoMasaBase::BLANDA_ENRIQUECIDA), porcentajeHidratacion(0.0), tiempoFermentacion(0), temperaturaFermentacion(0.0),
       tiempoHorneado(0), temperaturaHorneado(0), rendimientoMasa(1.0),
@@ -11,13 +13,19 @@ ProductoPanaderia::ProductoPanaderia(std::string sku, std::string nom, TipoMasaB
                                      int stockAct, int stockMin, fecha fVenc,
                                      double precio, double costoProd)
     : codigoSKU(sku), nombre(nom), tipoMasaBase(masa),
-      porcentajeHidratacion(hidratacion), tiempoFermentacion(tFerm),
-      temperaturaFermentacion(tempFerm), tiempoHorneado(tHorn),
-      temperaturaHorneado(tempHorn), rendimientoMasa(rendimiento),
-      stockActual(stockAct), stockMinimo(stockMin),
+      porcentajeHidratacion((std::isfinite(hidratacion) && hidratacion >= 0.0) ? hidratacion : 0.0),
+      tiempoFermentacion((tFerm < 0) ? 0 : tFerm),
+      temperaturaFermentacion(std::isfinite(tempFerm) ? tempFerm : 0.0),
+      tiempoHorneado((tHorn < 0) ? 0 : tHorn),
+      temperaturaHorneado(tempHorn),
+      rendimientoMasa((!std::isfinite(rendimiento) || rendimiento <= 0.0) ? 1.0 : (rendimiento > 1.0 ? 1.0 : rendimiento)),
+      stockActual((stockAct < 0) ? 0 : stockAct),
+      stockMinimo((stockMin < 0) ? 0 : stockMin),
       fechaVencimiento(fVenc),
-      costoUnitario((costoProd < 0.0) ? ((precio < 0.0) ? 0.0 : precio) : costoProd),
-      precioVenta((precio < 0.0) ? 0.0 : precio),
+      costoUnitario((!std::isfinite(costoProd) || costoProd < 0.0)
+                        ? ((std::isfinite(precio) && precio >= 0.0) ? precio : 0.0)
+                        : costoProd),
+      precioVenta((std::isfinite(precio) && precio >= 0.0) ? precio : 0.0),
       esPerecedero(false)
 {
     if (!fVenc.esValida() && !(fVenc == fecha{0, 0, 0}))
@@ -40,7 +48,17 @@ void ProductoPanaderia::reducirStock(int cantidad)
 void ProductoPanaderia::aumentarStock(int cantidad)
 {
     if (cantidad > 0)
-        stockActual += cantidad;
+    {
+        const int maxInt = std::numeric_limits<int>::max();
+        if (stockActual > maxInt - cantidad)
+        {
+            stockActual = maxInt;
+        }
+        else
+        {
+            stockActual += cantidad;
+        }
+    }
 }
 
 void ProductoPanaderia::agregarAlergeno(const std::string &alergeno)

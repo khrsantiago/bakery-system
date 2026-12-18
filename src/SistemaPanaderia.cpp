@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <vector>
 
@@ -85,12 +86,26 @@ namespace
 
         double comoNumero(double porDefecto = 0.0) const
         {
-            return (tipo == JsonTipo::Numero) ? valorNum : porDefecto;
+            return (tipo == JsonTipo::Numero && std::isfinite(valorNum)) ? valorNum : porDefecto;
         }
 
         int comoEntero(int porDefecto = 0) const
         {
-            return (tipo == JsonTipo::Numero) ? static_cast<int>(std::llround(valorNum)) : porDefecto;
+            if (tipo != JsonTipo::Numero || !std::isfinite(valorNum))
+            {
+                return porDefecto;
+            }
+            const double minInt = static_cast<double>(std::numeric_limits<int>::min());
+            const double maxInt = static_cast<double>(std::numeric_limits<int>::max());
+            if (valorNum <= minInt)
+            {
+                return std::numeric_limits<int>::min();
+            }
+            if (valorNum >= maxInt)
+            {
+                return std::numeric_limits<int>::max();
+            }
+            return static_cast<int>(std::llround(valorNum));
         }
     };
 
@@ -384,6 +399,11 @@ namespace
         }
     };
 
+    double numSeguroJSON(double v)
+    {
+        return std::isfinite(v) ? v : 0.0;
+    }
+
     void escribirFechaJSON(std::ostream& out, const fecha& f)
     {
         out << "{\"dia\": " << f.dia << ", \"mes\": " << f.mes << ", \"anio\": " << f.anio
@@ -421,20 +441,20 @@ namespace
             << indent << "  \"sku\": \"" << escaparJSON(p.getSKU()) << "\",\n"
             << indent << "  \"nombre\": \"" << escaparJSON(p.getNombre()) << "\",\n"
             << indent << "  \"tipoMasa\": " << static_cast<int>(p.getTipoMasa()) << ",\n"
-            << indent << "  \"hidratacion\": " << p.getPorcentajeHidratacion() << ",\n"
+            << indent << "  \"hidratacion\": " << numSeguroJSON(p.getPorcentajeHidratacion()) << ",\n"
             << indent << "  \"tiempoFermentacion\": " << p.getTiempoFermentacion() << ",\n"
-            << indent << "  \"temperaturaFermentacion\": " << p.getTemperaturaFermentacion() << ",\n"
+            << indent << "  \"temperaturaFermentacion\": " << numSeguroJSON(p.getTemperaturaFermentacion()) << ",\n"
             << indent << "  \"tiempoHorneado\": " << p.getTiempoHorneado() << ",\n"
             << indent << "  \"temperaturaHorneado\": " << p.getTemperaturaHorneado() << ",\n"
-            << indent << "  \"rendimientoMasa\": " << p.getRendimientoMasa() << ",\n"
+            << indent << "  \"rendimientoMasa\": " << numSeguroJSON(p.getRendimientoMasa()) << ",\n"
             << indent << "  \"stockActual\": " << p.getStockActual() << ",\n"
             << indent << "  \"stockMinimo\": " << p.getStockMinimo() << ",\n"
             << indent << "  \"esPerecedero\": " << (p.getEsPerecedero() ? "true" : "false") << ",\n"
             << indent << "  \"fechaVencimiento\": ";
         escribirFechaJSON(out, p.getFechaVencimiento());
         out << ",\n"
-            << indent << "  \"costoUnitario\": " << p.getCostoUnitario() << ",\n"
-            << indent << "  \"precioVenta\": " << p.getPrecioVenta() << ",\n"
+            << indent << "  \"costoUnitario\": " << numSeguroJSON(p.getCostoUnitario()) << ",\n"
+            << indent << "  \"precioVenta\": " << numSeguroJSON(p.getPrecioVenta()) << ",\n"
             << indent << "  \"alergenos\": [";
         const Designar::DynArray<std::string>& alerg = p.getAlergenos();
         for (size_t i = 0; i < alerg.size(); ++i)
@@ -1473,7 +1493,8 @@ bool SistemaPanaderia::guardarDatosJSON(const std::string& rutaArchivo) const
         return false;
     }
 
-    std::ofstream out(rutaArchivo);
+    const std::string rutaTmp = rutaArchivo + ".tmp";
+    std::ofstream out(rutaTmp);
     if (!out.is_open())
     {
         return false;
@@ -1546,9 +1567,9 @@ bool SistemaPanaderia::guardarDatosJSON(const std::string& rutaArchivo) const
             const ElementoReceta& elem = nodosPlanos[j].elemento;
             out << "        {\"padreIndice\": " << nodosPlanos[j].padreIndice
                 << ", \"sku\": \"" << escaparJSON(elem.getCodigoSKU()) << "\""
-                << ", \"cantidad\": " << elem.getCantidad()
+                << ", \"cantidad\": " << numSeguroJSON(elem.getCantidad())
                 << ", \"unidad\": \"" << escaparJSON(elem.getUnidadMedida()) << "\""
-                << ", \"rendimiento\": " << elem.getFactorRendimiento()
+                << ", \"rendimiento\": " << numSeguroJSON(elem.getFactorRendimiento())
                 << ", \"tipo\": " << static_cast<int>(elem.getTipo()) << "}";
         }
         out << "\n      ]\n    }";
@@ -1567,7 +1588,7 @@ bool SistemaPanaderia::guardarDatosJSON(const std::string& rutaArchivo) const
         out << "    {\n"
             << "      \"codigoLote\": \"" << escaparJSON(lote.getCodigoLote()) << "\",\n"
             << "      \"sku\": \"" << escaparJSON(lote.getCodigoSKU()) << "\",\n"
-            << "      \"cantidadPlanificada\": " << lote.getCantidadPlanificada() << ",\n"
+            << "      \"cantidadPlanificada\": " << numSeguroJSON(lote.getCantidadPlanificada()) << ",\n"
             << "      \"fechaElaboracion\": ";
         escribirFechaJSON(out, lote.getFechaElaboracion());
         out << ",\n      \"eventos\": [\n";
@@ -1622,14 +1643,34 @@ bool SistemaPanaderia::guardarDatosJSON(const std::string& rutaArchivo) const
         escribirFechaJSON(out, mov.fechaTransaccion);
         out << ", \"sku\": \"" << escaparJSON(mov.codigoSKU) << "\""
             << ", \"tipo\": " << static_cast<int>(mov.tipo)
-            << ", \"cantidad\": " << mov.cantidad
+            << ", \"cantidad\": " << numSeguroJSON(mov.cantidad)
             << ", \"descripcion\": \"" << escaparJSON(mov.descripcion) << "\"}";
     }
     out << "\n  ]\n";
 
     out << "}\n";
     out.flush();
-    return out.good();
+    const bool okEscritura = out.good();
+    out.close();
+    if (!okEscritura || out.fail())
+    {
+        std::error_code ecDel;
+        std::filesystem::remove(rutaTmp, ecDel);
+        return false;
+    }
+
+    std::error_code ecRename;
+    std::filesystem::rename(rutaTmp, rutaArchivo, ecRename);
+    if (ecRename)
+    {
+        // Respaldo para sistemas de archivos donde rename no sobrescribe destino existente
+        std::error_code ecCopy;
+        std::filesystem::copy_file(rutaTmp, rutaArchivo, std::filesystem::copy_options::overwrite_existing, ecCopy);
+        std::error_code ecDel;
+        std::filesystem::remove(rutaTmp, ecDel);
+        return !ecCopy;
+    }
+    return true;
 }
 
 bool SistemaPanaderia::cargarDatosJSON(const std::string& rutaArchivo)

@@ -1,4 +1,5 @@
 #include "KardexInventario.hpp"
+#include <cmath>
 #include <iostream>
 
 namespace
@@ -67,7 +68,7 @@ KardexInventario::~KardexInventario() = default;
 
 bool KardexInventario::registrarMovimiento(const MovimientoKardex& movimiento)
 {
-    if (!movimiento.fechaTransaccion.esValida())
+    if (!movimiento.fechaTransaccion.esValida() || !std::isfinite(movimiento.cantidad))
     {
         return false;
     }
